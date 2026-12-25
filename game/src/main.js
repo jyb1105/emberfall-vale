@@ -923,10 +923,10 @@ function drawWorld() {
     const age = shotMode ? 320 : state.time - f.born;
     const [x, y] = project(f.x, f.y - age * 0.045);
     g.globalAlpha = Math.max(0, 1 - age / 1100);
-    g.font = f.big ? '700 27px Georgia, serif' : '700 19px Georgia, serif';
+    g.font = f.big ? '700 37px Georgia, serif' : '700 25px Georgia, serif';
     g.textAlign = 'center';
-    g.lineWidth = 4;
-    g.strokeStyle = 'rgba(20,24,20,0.75)';
+    g.lineWidth = 5.5;
+    g.strokeStyle = 'rgba(20,24,20,0.8)';
     g.strokeText(f.text, x, y);
     g.fillStyle = f.color;
     g.fillText(f.text, x, y);
@@ -985,7 +985,7 @@ function drawSky(night) {
     g.fillRect(0, 0, VIEW.w, VIEW.h);
   }
   if (night > 0) {
-    g.fillStyle = `rgba(16,24,64,${night * 0.46})`;
+    g.fillStyle = `rgba(30,42,88,${night * 0.33})`;
     g.fillRect(0, 0, VIEW.w, VIEW.h);
     // Stars
     if (night > 0.45) {
@@ -997,7 +997,7 @@ function drawSky(night) {
       // Moon
       g.fillStyle = '#f4ecd2';
       g.beginPath(); g.arc(1130, 84, 27, 0, 6.29); g.fill();
-      g.fillStyle = 'rgba(16,24,64,0.9)';
+      g.fillStyle = 'rgba(30,42,88,0.9)';
       g.beginPath(); g.arc(1144, 76, 23, 0, 6.29); g.fill();
     }
     // Warm pools of light around lit lanterns and the player
@@ -1012,10 +1012,10 @@ function drawSky(night) {
     for (const l of lanternState) {
       if (!l.lit) continue;
       const [x, y] = project(l.x + 16, l.y - 44);
-      glow(x, y, 100, 0.08 * night);
+      glow(x, y, 155, 0.17 * night);
     }
     const [px, py] = project(player.x, player.y - 40);
-    glow(px, py, 120, 0.05 * night);
+    glow(px, py, 175, 0.12 * night);
     g.globalCompositeOperation = 'source-over';
   }
   // Rain
@@ -1043,7 +1043,7 @@ function drawSky(night) {
   // Vignette
   const vig = g.createRadialGradient(VIEW.w / 2, VIEW.h / 2, 420, VIEW.w / 2, VIEW.h / 2, 820);
   vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(10,16,12,0.34)');
+  vig.addColorStop(1, 'rgba(10,16,12,0.24)');
   g.fillStyle = vig;
   g.fillRect(0, 0, VIEW.w, VIEW.h);
 }
@@ -1062,21 +1062,96 @@ function bar(x, y, w, frac, color, labelText) {
 }
 
 function drawMinimap(x, y, w, h, big = false) {
-  g.fillStyle = 'rgba(20,30,24,0.78)';
-  roundRect(x - 6, y - 6, w + 12, h + 12, 14); g.fill();
+  g.fillStyle = 'rgba(20,30,24,0.55)';
+  roundRect(x - 5, y - 5, w + 10, h + 10, 12); g.fill();
   g.strokeStyle = 'rgba(242,193,78,0.75)';
   g.lineWidth = 2;
   roundRect(x - 6, y - 6, w + 12, h + 12, 14); g.stroke();
   const mx = (wx) => x + (wx / WORLD.w) * w;
   const my = (wy) => y + (wy / WORLD.h) * h;
-  g.fillStyle = '#7fae5c';
-  g.fillRect(x, y, w, h);
-  g.fillStyle = '#4d8a4a';
-  g.fillRect(x, y, w, h * 0.3);
-  g.fillStyle = '#5aa7c4';
-  g.fillRect(mx(2260), y, w * 0.045, h);
-  g.fillStyle = '#3d8fb8';
-  g.fillRect(mx(2860), y, w * 0.14, h);
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  // Terrain blocks mirroring paintTerrain: meadow gradient, north
+  // forest + snow band, crop fields, lake, river, coast and sea.
+  const sx = w / WORLD.w, sy = h / WORLD.h;
+  const blob = (wx, wy, rx, ry, col) => {
+    g.fillStyle = col; g.beginPath();
+    g.ellipse(mx(wx), my(wy), Math.max(2, rx * sx), Math.max(1.6, ry * sy), 0, 0, 6.29); g.fill();
+  };
+  const meadow = g.createLinearGradient(x, y, x + w, y + h);
+  meadow.addColorStop(0, '#5d9c4a'); meadow.addColorStop(0.55, '#93c258');
+  meadow.addColorStop(1, '#c9cf74');
+  g.fillStyle = meadow; g.fillRect(x, y, w, h);
+  blob(1500, 360, 1550, 340, 'rgba(38,92,50,0.45)');
+  blob(980, 560, 330, 235, 'rgba(196,132,52,0.45)');
+  blob(700, 1980, 620, 330, 'rgba(70,130,66,0.35)');
+  // Snow-capped north ridge
+  g.fillStyle = '#8b93a0'; g.beginPath(); g.moveTo(x, my(310));
+  for (let wx = 0; wx <= WORLD.w; wx += 200) {
+    g.lineTo(mx(wx + 100), my(120 + ((wx * 7) % 90)));
+    g.lineTo(mx(wx + 200), my(300));
+  }
+  g.lineTo(x + w, my(310)); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(244,248,252,0.9)';
+  for (let wx = 100; wx < WORLD.w; wx += 200) blob(wx, 138 + ((wx * 7) % 90), 42, 26, 'rgba(244,248,252,0.75)');
+  // Crop fields (same rects as the terrain painter)
+  for (const [fx, fy, fw, fd, col] of [[560,1620,420,240,'#e3bc4e'],[1020,1660,360,220,'#a8c84e'],
+    [600,1300,300,170,'#d9a83e'],[1960,1500,380,240,'#e0c25e'],[1060,1900,330,200,'#9abe54']]) {
+    g.fillStyle = col; g.fillRect(mx(fx), my(fy), fw * sx, fd * sy);
+    g.strokeStyle = 'rgba(96,68,40,0.7)'; g.lineWidth = 1;
+    g.strokeRect(mx(fx), my(fy), fw * sx, fd * sy);
+  }
+  // Forest canopy dots from the real seeded trees
+  g.fillStyle = 'rgba(34,86,44,0.55)';
+  for (let i = 0; i < trees.length; i += 3) {
+    g.beginPath(); g.arc(mx(trees[i].x), my(trees[i].y), big ? 3.4 : 1.9, 0, 6.29); g.fill();
+  }
+  // Castle hill + moat, waterfall pool
+  blob(520, 390, 450, 310, 'rgba(116,146,78,0.55)');
+  g.strokeStyle = '#4fa8c8'; g.lineWidth = Math.max(2, 38 * sx);
+  g.beginPath(); g.ellipse(mx(520), my(408), 252 * sx, 84 * sy, 0, 0, 6.29); g.stroke();
+  blob(2050, 628, 152, 72, '#4fa8c8');
+  // Lake with sand rim
+  blob(520, 2050, 330, 208, '#e8d49c');
+  blob(520, 2050, 300, 185, '#3d94bc');
+  blob(450, 1986, 150, 58, 'rgba(255,255,255,0.35)');
+  // River: sand bank under a blue channel, same bezier as terrain
+  const riverPath = () => {
+    g.beginPath(); g.moveTo(mx(2330), y - 4);
+    g.bezierCurveTo(mx(2260), my(500), mx(2400), my(850), mx(2315), my(1115));
+    g.bezierCurveTo(mx(2240), my(1450), mx(2380), my(1900), mx(2300), y + h + 4);
+  };
+  g.lineCap = 'round';
+  g.strokeStyle = '#e2cd96'; g.lineWidth = Math.max(3, 168 * sx); riverPath(); g.stroke();
+  g.strokeStyle = '#4fa8c8'; g.lineWidth = Math.max(2.4, 122 * sx); riverPath(); g.stroke();
+  g.strokeStyle = '#2f7fae'; g.lineWidth = Math.max(1.6, 64 * sx); riverPath(); g.stroke();
+  // Coast, beach and sea (east), same shoreline curve as terrain
+  const sea = g.createLinearGradient(mx(2740), y, x + w, y);
+  sea.addColorStop(0, '#eed9a0'); sea.addColorStop(0.3, '#5fb8c9'); sea.addColorStop(1, '#1f6fa8');
+  g.fillStyle = sea; g.beginPath(); g.moveTo(mx(2790), y);
+  g.bezierCurveTo(mx(2860), my(600), mx(2780), my(1050), mx(2900), my(1500));
+  g.bezierCurveTo(mx(2960), my(1900), mx(2920), my(2200), mx(2980), y + h);
+  g.lineTo(x + w, y + h); g.lineTo(x + w, y); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = big ? 3 : 1.8;
+  g.beginPath(); g.moveTo(mx(2862), y);
+  g.bezierCurveTo(mx(2922), my(600), mx(2852), my(1050), mx(2962), my(1500));
+  g.bezierCurveTo(mx(3022), my(1900), mx(2982), my(2200), mx(3042), y + h);
+  g.stroke();
+  // Village plaza + building roofs, stone circle
+  blob(1450, 1150, 232, 164, '#d8c096');
+  for (const b of BUILDINGS) {
+    g.fillStyle = b.roof;
+    g.fillRect(mx(b.x - b.w / 2), my(b.y - b.d / 2), Math.max(2.4, b.w * sx), Math.max(2, b.d * sy));
+  }
+  blob(1760, 2080, 205, 150, 'rgba(150,158,118,0.75)');
+  g.strokeStyle = 'rgba(255,164,72,0.9)'; g.lineWidth = big ? 2.6 : 1.6;
+  g.beginPath(); g.ellipse(mx(1760), my(2080), 150 * sx, 108 * sy, 0, 0, 6.29); g.stroke();
+  g.strokeStyle = 'rgba(104,78,48,0.9)';
+  g.lineWidth = big ? 5 : 3.4;
+  for (const road of ROADS) {
+    g.beginPath();
+    road.forEach(([rx, ry], i) => (i ? g.lineTo(mx(rx), my(ry)) : g.moveTo(mx(rx), my(ry))));
+    g.stroke();
+  }
   g.strokeStyle = '#e8d7ae';
   g.lineWidth = big ? 3 : 2;
   for (const road of ROADS) {
@@ -1110,8 +1185,10 @@ function drawMinimap(x, y, w, h, big = false) {
     if (big) {
       g.fillStyle = '#20301f';
       g.font = '600 14px Georgia, serif';
+      const flip = lm.x > 2550;
+      g.textAlign = flip ? 'right' : 'left';
+      g.fillText(lm.name, mx(lm.x) + (flip ? -9 : 9), my(lm.y) + 5);
       g.textAlign = 'left';
-      g.fillText(lm.name, mx(lm.x) + 9, my(lm.y) + 5);
     }
   }
   // Fishing spots, merchant and nearby beasts
@@ -1152,10 +1229,13 @@ function drawMinimap(x, y, w, h, big = false) {
   g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3); g.lineTo(-6, 7);
   g.closePath(); g.fill(); g.stroke();
   g.restore();
+  g.restore();
+  g.strokeStyle = 'rgba(242,193,78,0.55)'; g.lineWidth = 1.4;
+  roundRect(x - 5, y - 5, w + 10, h + 10, 12); g.stroke();
   g.fillStyle = '#f6ecd4';
-  g.font = '700 13px Georgia, serif';
+  g.font = '700 12px Georgia, serif';
   g.textAlign = 'left';
-  g.fillText(big ? 'EMBERFALL VALE' : 'VALE MAP', x + 2, y - 12);
+  g.fillText(big ? 'EMBERFALL VALE' : 'VALE MAP', x + 2, y - 11);
 }
 
 function drawAvatar(cx, cy, r) {
@@ -1204,11 +1284,11 @@ function drawHotbar() {
     { key: '', count: `${state.herbsHeld}`, kind: 'herb' },
     { key: '', count: `${player.coins}`, kind: 'coin' },
   ];
-  const size = 58, gap = 8;
+  const size = 46, gap = 7;
   const totalW = slots.length * size + (slots.length - 1) * gap;
-  const x0 = VIEW.w / 2 - totalW / 2, y0 = VIEW.h - 122;
-  g.fillStyle = 'rgba(16,22,18,0.55)';
-  roundRect(x0 - 10, y0 - 10, totalW + 20, size + 20, 16); g.fill();
+  const x0 = VIEW.w / 2 - totalW / 2, y0 = VIEW.h - 94;
+  g.fillStyle = 'rgba(16,22,18,0.42)';
+  roundRect(x0 - 8, y0 - 8, totalW + 16, size + 16, 14); g.fill();
   slots.forEach((slot, i) => {
     const x = x0 + i * (size + gap), y = y0;
     g.fillStyle = 'rgba(246,236,212,0.13)';
@@ -1277,7 +1357,7 @@ function drawHotbar() {
       g.fillText(slot.key, x + 9, y + 16);
     }
     if (slot.count) {
-      g.font = '700 16px Georgia, serif';
+      g.font = '700 14px Georgia, serif';
       g.textAlign = 'right';
       g.lineWidth = 3.5;
       g.strokeStyle = 'rgba(20,24,20,0.8)';
@@ -1330,90 +1410,90 @@ function drawHUD() {
     g.fillRect(0, 0, VIEW.w, VIEW.h);
   }
   // Status panel with avatar portrait
-  g.fillStyle = 'rgba(20,28,22,0.62)';
-  roundRect(16, 14, 316, 122, 16); g.fill();
-  g.strokeStyle = 'rgba(242,193,78,0.55)';
-  g.lineWidth = 1.6;
-  roundRect(16, 14, 316, 122, 16); g.stroke();
-  drawAvatar(58, 66, 34);
+  g.fillStyle = 'rgba(20,28,22,0.48)';
+  roundRect(14, 12, 262, 90, 14); g.fill();
+  g.strokeStyle = 'rgba(242,193,78,0.45)';
+  g.lineWidth = 1.4;
+  roundRect(14, 12, 262, 90, 14); g.stroke();
+  drawAvatar(47, 55, 25);
   g.fillStyle = '#f6ecd4';
-  g.font = '700 19px Georgia, serif';
+  g.font = '700 16px Georgia, serif';
   g.textAlign = 'left';
-  g.fillText(`Traveller · Lv ${player.level}`, 108, 42);
-  bar(108, 52, 204, player.hp / 100, '#c45a4a', `Health ${Math.round(player.hp)}`);
-  bar(108, 76, 204, player.stamina / 100, '#7ab657', 'Stamina');
-  bar(108, 100, 204, player.xp / (player.level * 100), '#8a7ad8', `XP ${player.xp}/${player.level * 100}`);
+  g.fillText(`Traveller · Lv ${player.level}`, 84, 34);
+  bar(84, 42, 176, player.hp / 100, '#c45a4a', `Health ${Math.round(player.hp)}`);
+  bar(84, 62, 176, player.stamina / 100, '#7ab657', 'Stamina');
+  bar(84, 82, 176, player.xp / (player.level * 100), '#8a7ad8', `XP ${player.xp}/${player.level * 100}`);
   // Clock and weather
   const hours = Math.floor(state.dayT * 24);
   const mins = Math.floor((state.dayT * 24 - hours) * 60);
   const clock = `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-  g.fillStyle = 'rgba(20,28,22,0.62)';
-  roundRect(16, 146, 168, 32, 16); g.fill();
+  g.fillStyle = 'rgba(20,28,22,0.48)';
+  roundRect(14, 110, 134, 26, 13); g.fill();
   g.fillStyle = nightAmount() > 0.5 ? '#cfd8ff' : '#ffd97a';
-  g.beginPath(); g.arc(38, 162, 8, 0, 6.29); g.fill();
+  g.beginPath(); g.arc(32, 123, 7, 0, 6.29); g.fill();
   g.fillStyle = '#f6ecd4';
-  g.font = '600 16px Georgia, serif';
-  g.fillText(`${clock}  ${state.weather === 'rain' ? 'Rain' : 'Clear'}`, 54, 168);
+  g.font = '600 14px Georgia, serif';
+  g.fillText(`${clock}  ${state.weather === 'rain' ? 'Rain' : 'Clear'}`, 46, 128);
 
-  drawMinimap(VIEW.w - 224, 48, 196, 147);
+  drawMinimap(VIEW.w - 186, 40, 164, 123);
 
   // Quest tracker with the quest title
   const obj = activeObjective();
   if (obj) {
-    g.fillStyle = 'rgba(20,28,22,0.66)';
-    roundRect(16, 190, 316, 72, 14); g.fill();
-    g.strokeStyle = 'rgba(242,193,78,0.55)';
-    roundRect(16, 190, 316, 72, 14); g.stroke();
+    g.fillStyle = 'rgba(20,28,22,0.52)';
+    roundRect(14, 144, 262, 64, 12); g.fill();
+    g.strokeStyle = 'rgba(242,193,78,0.45)';
+    roundRect(14, 144, 262, 64, 12); g.stroke();
     g.fillStyle = '#f2c14e';
-    g.font = '700 15px Georgia, serif';
-    g.fillText(obj.title || 'Quest', 32, 214);
+    g.font = '700 14px Georgia, serif';
+    g.fillText(obj.title || 'Quest', 28, 166);
     const dist = Math.round(Math.hypot(obj.x - player.x, obj.y - player.y) / 10);
     g.fillStyle = '#cfd8c8';
-    g.font = '14px Georgia, serif';
+    g.font = '13px Georgia, serif';
     g.textAlign = 'right';
-    g.fillText(`${dist} m`, 316, 214);
+    g.fillText(`${dist} m`, 262, 166);
     g.textAlign = 'left';
     g.fillStyle = '#f6ecd4';
-    g.font = '600 16px Georgia, serif';
-    wrapText(obj.label, 32, 240, 284, 20);
+    g.font = '600 15px Georgia, serif';
+    wrapText(obj.label, 28, 189, 234, 18);
   }
   drawHotbar();
   // Context prompt above the hotbar
   const prompt = contextPrompt();
   if (prompt) {
-    g.font = '600 17px Georgia, serif';
-    const w = g.measureText(prompt).width + 44;
-    g.fillStyle = 'rgba(20,28,22,0.78)';
-    roundRect(VIEW.w / 2 - w / 2, VIEW.h - 176, w, 40, 20); g.fill();
+    g.font = '600 16px Georgia, serif';
+    const w = g.measureText(prompt).width + 40;
+    g.fillStyle = 'rgba(20,28,22,0.66)';
+    roundRect(VIEW.w / 2 - w / 2, VIEW.h - 140, w, 36, 18); g.fill();
     g.strokeStyle = 'rgba(242,193,78,0.8)';
-    roundRect(VIEW.w / 2 - w / 2, VIEW.h - 176, w, 40, 20); g.stroke();
+    roundRect(VIEW.w / 2 - w / 2, VIEW.h - 140, w, 36, 18); g.stroke();
     g.fillStyle = '#f6ecd4';
     g.textAlign = 'center';
-    g.fillText(prompt, VIEW.w / 2, VIEW.h - 150);
+    g.fillText(prompt, VIEW.w / 2, VIEW.h - 117);
     g.textAlign = 'left';
   }
   // Controls strip
-  g.fillStyle = 'rgba(16,22,18,0.55)';
-  roundRect(VIEW.w / 2 - 360, VIEW.h - 48, 720, 34, 17); g.fill();
+  g.fillStyle = 'rgba(16,22,18,0.42)';
+  roundRect(VIEW.w / 2 - 320, VIEW.h - 38, 640, 28, 14); g.fill();
   g.fillStyle = '#e8e0c8';
-  g.font = '15px Georgia, serif';
+  g.font = '14px Georgia, serif';
   g.textAlign = 'center';
-  g.fillText('WASD move · Space attack · E talk / use · Q potion · F cart · N map · H help', VIEW.w / 2, VIEW.h - 26);
+  g.fillText('WASD move · Space attack · E talk / use · Q potion · F cart · N map · H help', VIEW.w / 2, VIEW.h - 19);
   g.textAlign = 'left';
 
   if (state.toast && state.time < state.toastT) banner(state.toast, 86);
   if (state.dialog && state.time < state.dialogT) {
-    g.fillStyle = 'rgba(22,26,22,0.88)';
-    roundRect(VIEW.w / 2 - 380, VIEW.h - 292, 760, 82, 16); g.fill();
+    g.fillStyle = 'rgba(22,26,22,0.82)';
+    roundRect(VIEW.w / 2 - 340, VIEW.h - 232, 680, 74, 14); g.fill();
     g.strokeStyle = 'rgba(242,193,78,0.85)';
     g.lineWidth = 2;
-    roundRect(VIEW.w / 2 - 380, VIEW.h - 292, 760, 82, 16); g.stroke();
+    roundRect(VIEW.w / 2 - 340, VIEW.h - 232, 680, 74, 14); g.stroke();
     g.fillStyle = '#f2c14e';
-    g.font = '700 17px Georgia, serif';
-    g.fillText(state.dialog.name, VIEW.w / 2 - 352, VIEW.h - 262);
+    g.font = '700 16px Georgia, serif';
+    g.fillText(state.dialog.name, VIEW.w / 2 - 314, VIEW.h - 208);
     g.fillStyle = '#f6ecd4';
-    g.font = '18px Georgia, serif';
-    wrapText(state.dialog.line, VIEW.w / 2 - 352, VIEW.h - 236, 704, 23);
+    g.font = '17px Georgia, serif';
+    wrapText(state.dialog.line, VIEW.w / 2 - 314, VIEW.h - 184, 628, 22);
   }
   if (state.shop) drawShop();
   if (state.bigMap) {
@@ -1525,21 +1605,28 @@ function drawTitle() {
   g.fillStyle = '#f6ecd4';
   g.font = 'italic 25px Georgia, serif';
   g.fillText('One valley. Six quests. A road to the dawn.', VIEW.w / 2, 220);
-  // Feature chips
-  const chips = ['Open world', '6 quests', 'Combat', 'Fishing', 'Horse cart', 'Day & night'];
+  // Quantified feature chips — every count is real world.js data:
+  // 6 quests, 8 landmarks, 7 NPCs, 10 buildings, 14 beasts
+  // (8 slimes + 6 wolves), 4 fishing spots, 520 seeded trees.
+  const chipRows = [
+    ['6 quests', '8 landmarks', '7 villagers', '10 buildings'],
+    ['14 beasts', '4 fishing spots', 'Horse cart', 'Day · night · rain'],
+  ];
   g.font = '600 16px Georgia, serif';
-  const chipsW = chips.reduce((sum, c) => sum + g.measureText(c).width + 30, 0) + (chips.length - 1) * 14;
-  let cx = VIEW.w / 2 - chipsW / 2;
-  for (const chip of chips) {
-    const w = g.measureText(chip).width + 30;
-    g.fillStyle = 'rgba(20,28,22,0.66)';
-    roundRect(cx, 248, w, 34, 17); g.fill();
-    g.strokeStyle = 'rgba(242,193,78,0.7)';
-    roundRect(cx, 248, w, 34, 17); g.stroke();
-    g.fillStyle = '#f6ecd4';
-    g.fillText(chip, cx + w / 2, 270);
-    cx += w + 14;
-  }
+  chipRows.forEach((chips, row) => {
+    const chipsW = chips.reduce((sum, c) => sum + g.measureText(c).width + 30, 0) + (chips.length - 1) * 12;
+    let cx = VIEW.w / 2 - chipsW / 2;
+    for (const chip of chips) {
+      const w = g.measureText(chip).width + 30;
+      g.fillStyle = 'rgba(20,28,22,0.66)';
+      roundRect(cx, 244 + row * 42, w, 34, 17); g.fill();
+      g.strokeStyle = 'rgba(242,193,78,0.7)';
+      roundRect(cx, 244 + row * 42, w, 34, 17); g.stroke();
+      g.fillStyle = '#f6ecd4';
+      g.fillText(chip, cx + w / 2, 266 + row * 42);
+      cx += w + 12;
+    }
+  });
   const pulse = 0.75 + Math.sin(state.time * 0.005) * 0.25;
   g.fillStyle = `rgba(246,236,212,${pulse})`;
   g.font = '700 27px Georgia, serif';
@@ -1579,16 +1666,17 @@ function stageShot(name) {
     player.x = 1450; player.y = 1245; player.face = 1;
     state.cam.x = 1340; state.cam.y = 830;
     seedAmbient(1340, 830, 'petal', 22);
-  } else if (name === 'village') {
-    // Lantern-lit plaza at night: bunting, villagers, dialogue, full HUD
-    state.dayT = 0.02;
-    state.zoom = 1.0;
+  } else if (name === 'market') {
+    // Bright midday market: Market Hall, Sella the Merchant, villagers,
+    // shop prompt and the fishing quest in the tracker — the life systems.
+    state.dayT = 0.46;
+    state.zoom = 0.94;
     state.questStage.lanterns = 'done';
-    state.questStage.herbs = 'active';
-    player.x = 1388; player.y = 1258; player.face = 1;
-    state.cam.x = 1450; state.cam.y = 1140;
-    seedAmbient(1450, 1140, 'firefly', 30);
-    say('Elder Mira', 'The plaza glows again, traveller. Six quests thread this vale — and the road east is yours.', 60000);
+    state.questStage.fish = 'active';
+    player.x = 1586; player.y = 1368; player.face = 1;
+    state.cam.x = 1510; state.cam.y = 1215;
+    seedAmbient(1510, 1215, 'petal', 18);
+    say('Sella the Merchant', 'Potions, a keener blade, and I buy fresh fish — 15 coins a catch!', 60000);
   } else if (name === 'route') {
     // Dusk cart ride on the coast road, lighthouse ahead, parcel in hand
     state.dayT = 0.72;
@@ -1604,12 +1692,12 @@ function stageShot(name) {
   } else if (name === 'night') {
     // Combat at the Old Stones: beasts closing in mid-swing, damage flying
     state.dayT = 0.04;
-    state.zoom = 0.95;
+    state.zoom = 1.22;
     state.questStage.lanterns = 'done';
     state.questStage.slimes = 'active';
     state.kills = 3;
-    player.x = 1760; player.y = 2230; player.face = 1; player.hp = 74;
-    state.cam.x = 1760; state.cam.y = 2172;
+    player.x = 1852; player.y = 2176; player.face = 1; player.hp = 74;
+    state.cam.x = 1846; state.cam.y = 2096;
     state.swingT = state.time;
     state.hurtT = state.time;
     const staged = [
@@ -1629,11 +1717,11 @@ function stageShot(name) {
       if (!enemies[i]) enemies.push(e);
     });
     floater(player.x + 82, player.y - 30, '18!', '#ffd97a', true);
-    floater(player.x + 132, player.y - 96, '12', '#ffffff');
+    floater(player.x + 132, player.y - 96, '12', '#ffffff', true);
     floater(player.x - 4, player.y - 92, '-9', '#ff8a7a', true);
     state.drops.push({ kind: 'coin', x: player.x + 46, y: player.y + 64, value: 5, born: state.time });
     state.drops.push({ kind: 'heart', x: player.x - 58, y: player.y + 78, born: state.time });
-    seedAmbient(1760, 2052, 'firefly', 34);
+    seedAmbient(1846, 2020, 'firefly', 34);
     toast('Drive off the beasts (3/5)', 60000);
   }
 }

@@ -5,10 +5,14 @@
 [![reward](https://make.fun/badge/best-open-world-game-20261224-0000/jyb1105/emberfall-vale/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 
 A complete, original open-world game that plays offline in a desktop
-browser from its own static files. One hand-built valley — a village,
-a castle, a lighthouse, a windmill, a waterfall, a giant ember tree,
-old standing stones, a pine shrine and a harbor with a sailboat —
-joined by roads, a river and one good bridge.
+browser from its own static files: **6 quests, 8 landmarks, 7 named
+villagers, 10 buildings, 14 beasts (8 slimes, 6 wolves), 4 fishing
+spots, 5 plaza lanterns, 6 ember herbs and 520 seeded trees** in one
+hand-built 3200×2400 valley — a village, a castle, a lighthouse, a
+windmill, a waterfall, a giant ember tree, old standing stones, a
+pine shrine and a harbor with a sailboat — joined by 5 roads, a
+river, a lake and one good bridge, under a full day/night/rain cycle
+with combat, a merchant's shop and a horse cart.
 
 ## Play
 

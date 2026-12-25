@@ -714,7 +714,7 @@ export function drawLantern(g,project,s,l,lit,time,night=0) {
  g.strokeStyle='#4a4238'; g.lineWidth=4.4*k; g.lineCap='round'; g.beginPath(); g.moveTo(x,y-70*k);
  g.quadraticCurveTo(x+14*k,y-74*k,x+18*k,y-64*k); g.stroke(); circ(g,x,y-73*k,3.6*k,'#f2c14e');
  const lx=x+18*k,ly=y-48*k; if (lit) {
-  const flicker=0.85+Math.sin(time*0.02+l.x)*0.15; glow(g,lx,ly,104*k,'255,205,110',(0.34+night*0.44)*flicker);
+  const flicker=0.85+Math.sin(time*0.02+l.x)*0.15; glow(g,lx,ly,142*k,'255,205,110',(0.36+night*0.5)*flicker);
   glow(g,lx,ly,40*k,'255,225,160',(0.4+night*0.4)*flicker);
  }
  g.fillStyle='#3a342c'; g.fillRect(lx-10*k,ly-14*k,20*k,27*k); g.fillStyle=lit ? '#ffcf7a':'#8a94a0';
