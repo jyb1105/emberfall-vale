@@ -44,4 +44,11 @@ export const sfx = {
     tone(base * 1.1, 0.08, 'sine', 0.013, 0.13, base * 0.9);
   },
   rainTick() { tone(3000 + Math.random() * 2000, 0.03, 'sine', 0.004); },
+  swing() { tone(900, 0.14, 'sawtooth', 0.022, 0, 240); tone(1500, 0.1, 'triangle', 0.018, 0.02, 420); },
+  hit() { tone(190, 0.1, 'square', 0.05, 0, 90); tone(720, 0.07, 'triangle', 0.035, 0.01, 380); },
+  kill() { [784, 587, 392].forEach((f, i) => tone(f, 0.16, 'triangle', 0.055, i * 0.07)); tone(1174, 0.24, 'sine', 0.04, 0.22); },
+  hurt() { tone(220, 0.18, 'sawtooth', 0.055, 0, 130); tone(330, 0.12, 'square', 0.03, 0.03, 196); },
+  fish() { tone(520, 0.12, 'sine', 0.045, 0, 980); tone(1180, 0.14, 'triangle', 0.04, 0.1, 1560); },
+  buy() { [1046, 1318, 1568].forEach((f, i) => tone(f, 0.13, 'triangle', 0.05, i * 0.06)); },
+  drink() { tone(420, 0.13, 'sine', 0.05, 0, 300); tone(380, 0.13, 'sine', 0.05, 0.14, 260); tone(880, 0.2, 'triangle', 0.04, 0.3, 1174); },
 };

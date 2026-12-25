@@ -6,27 +6,35 @@
 
 A complete, original open-world game that plays offline in a desktop
 browser from its own static files. One hand-built valley — a village,
-a castle, a lighthouse, a windmill, old standing stones and a pine
-shrine — joined by roads, a river and one good bridge.
+a castle, a lighthouse, a windmill, a waterfall, a giant ember tree,
+old standing stones, a pine shrine and a harbor with a sailboat —
+joined by roads, a river and one good bridge.
 
 ## Play
 
 - **WASD / arrow keys** — walk the vale (or hold the mouse to walk)
-- **Shift** — sprint · **E** — talk, light lanterns, pick herbs
+- **Shift** — sprint · **E** — talk, light lanterns, pick herbs, fish
+- **Space / J** — swing your sword · **Q** — drink a potion
 - **F** — ride or leave the horse cart by the stable
-- **Mouse wheel** — zoom · **N** — big map · **H** — help
-- **P** — pause · **M** — sound on/off
+- **B** — shop with Sella the Merchant (potions, sword upgrades)
+- **V** — sell fish to Sella · **Mouse wheel** — zoom
+- **N** — big map · **H** — help · **P** — pause · **M** — sound
 
 ## Quests
 
 1. **Light the Village Lanterns** — five plaza lanterns for Elder Mira.
 2. **A Parcel for the Lighthouse** — east over the bridge to Keeper Ansel.
 3. **Ember Herbs for Faye** — six glowing herbs by the Old Stones.
+4. **Slimes in the Fields** — drive off five slimes and wolves for Wren.
+5. **A Fish for the Inn** — catch a fish at a marked spot for Tomas.
+6. **Offering at the Pine Shrine** — light the shrine brazier for Mira.
 
-Collect coins on the roads, gain levels, discover every landmark, and
-watch dawn, dusk, night and rain turn over the valley. Every sound is
-synthesised with WebAudio; every picture is drawn by the game's own
-canvas code. No network requests, no downloads, no libraries.
+Fight slimes and wolves for coins and hearts, fish the lake, river,
+waterfall pool and harbor dock, collect coins on the roads, gain
+levels, discover every landmark, and watch dawn, dusk, night and
+rain turn over the valley. Every sound is synthesised with WebAudio;
+every picture is drawn by the game's own canvas code. No network
+requests, no downloads, no libraries.
 
 ## Run it
 

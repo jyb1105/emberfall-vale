@@ -10,6 +10,19 @@ import {
   drawWindmill, drawStones, drawShrine, drawPerson, drawCart, drawLantern,
 } from './render.js';
 import { ensureAudio, toggleMute, sfx } from './audio.js';
+// New world/render interfaces (combat, fishing, harbour…) arrive from the
+// parallel art pass; namespace imports with fallbacks keep the game runnable
+// either way, and light up automatically once those exports land.
+import * as worldExtra from './world.js';
+import * as renderExtra from './render.js';
+const ENEMY_SPAWNS = worldExtra.ENEMY_SPAWNS ?? [];
+const FISHING_SPOTS = worldExtra.FISHING_SPOTS ?? [];
+const noop = () => {};
+const drawEnemy = renderExtra.drawEnemy ?? noop;
+const drawBoat = renderExtra.drawBoat ?? noop;
+const drawGiantTree = renderExtra.drawGiantTree ?? noop;
+const drawWaterfall = renderExtra.drawWaterfall ?? noop;
+const drawBunting = renderExtra.drawBunting ?? noop;
 
 const canvas = document.getElementById('game');
 const g = canvas.getContext('2d');
@@ -26,7 +39,7 @@ const shotMode = params.get('shot');
 const player = {
   x: VILLAGE.x, y: VILLAGE.y + 90, face: 1, moving: false, phase: 0,
   cloak: '#3f6d8a', scarf: '#e8763a', hair: '#3a2a20', scale: 1.12,
-  hp: 100, stamina: 100, coins: 12, xp: 0, level: 1,
+  hp: 100, stamina: 100, coins: 12, xp: 0, level: 1, sword: true,
 };
 const cart = { x: 1390, y: 1360, face: 1, moving: false };
 const npcs = NPCS.map((n, i) => ({ ...n, phase: i * 1.7, moving: false, tx: n.x, ty: n.y, wait: i * 900 }));
@@ -38,11 +51,23 @@ const state = {
   riding: false, time: 0, dayT: 0.32, // 0=midnight .25=dawn .5=noon .75=dusk
   weather: 'clear', weatherT: 70000, rain: [],
   toast: '', toastT: 0, dialog: null, dialogT: 0,
-  questStage: { lanterns: 'available', parcel: 'locked', herbs: 'available' },
-  herbsHeld: 0, discovered: new Set(['Emberfall Village']),
+  questStage: {
+    lanterns: 'available', parcel: 'locked', herbs: 'available',
+    slimes: 'available', fish: 'available', shrine: 'locked',
+  },
+  herbsHeld: 0, potions: 1, fish: 0, fishCaught: 0, swordLv: 0, kills: 0,
+  fishing: null, shop: false, swingT: -9999, attackCd: 0, hurtT: -9999,
+  discovered: new Set(['Emberfall Village']),
   cam: { x: player.x, y: player.y }, zoom: 1.02,
-  particles: [], birds: [], stepT: 0, birdT: 3000,
+  particles: [], floaters: [], drops: [], ambient: [], ambientT: 0,
+  birds: [], stepT: 0, birdT: 3000,
 };
+const boat = { x: 2860, y: 1300, face: -1 };
+const enemies = ENEMY_SPAWNS.map((s, i) => ({
+  kind: s.kind, x: s.x, y: s.y, homeX: s.x, homeY: s.y,
+  hp: s.kind === 'wolf' ? 55 : 30, maxHp: s.kind === 'wolf' ? 55 : 30,
+  face: i % 2 ? 1 : -1, moving: false, hitT: -9999, atkCd: 0, deadT: 0, phase: i * 1.31,
+}));
 
 const keys = new Set();
 let mouse = { x: VIEW.w / 2, y: VIEW.h / 2, down: false };
@@ -67,32 +92,61 @@ function gainXp(n) {
     sfx.quest();
   }
 }
+function questById(id) { return QUESTS.find((v) => v.id === id); }
+function questIntro(id, fallback) { return questById(id)?.intro || fallback; }
+function floater(x, y, text, color = '#ffffff', big = false) {
+  state.floaters.push({ x, y, text, color, big, born: state.time });
+}
 function completeQuest(id) {
-  const q = QUESTS.find((v) => v.id === id);
+  const q = questById(id);
   state.questStage[id] = 'done';
-  player.coins += q.reward.coins;
-  gainXp(q.reward.xp);
-  toast(`Quest complete: ${q.title}  +${q.reward.coins} coins`);
+  const coins = q?.reward?.coins ?? 30;
+  player.coins += coins;
+  gainXp(q?.reward?.xp ?? 40);
+  toast(`Quest complete: ${q?.title ?? id}  +${coins} coins`);
   sfx.quest();
   burst(player.x, player.y - 40, '#f2c14e', 26);
-  if (id === 'lanterns') state.questStage.parcel = 'available';
+  if (id === 'lanterns' && state.questStage.parcel === 'locked') state.questStage.parcel = 'available';
+  if (id === 'parcel' && state.questStage.shrine === 'locked') state.questStage.shrine = 'available';
 }
 function activeObjective() {
-  if (state.questStage.lanterns === 'active') {
+  const qs = state.questStage;
+  const title = (id, fb) => questById(id)?.title || fb;
+  if (qs.lanterns === 'active') {
     const next = lanternState.find((l) => !l.lit);
-    if (next) return { x: next.x, y: next.y, label: `Light lanterns (${lanternState.filter((l) => l.lit).length}/5)` };
+    if (next) return { x: next.x, y: next.y, title: title('lanterns', 'Village Lanterns'), label: `Light lanterns (${lanternState.filter((l) => l.lit).length}/5)` };
   }
-  if (state.questStage.parcel === 'active') {
-    return { x: 2890, y: 1010, label: 'Deliver parcel to Keeper Ansel' };
+  if (qs.slimes === 'active') {
+    const t = title('slimes', 'Beasts of the Vale');
+    if (state.kills >= 5) return { x: 1310, y: 1210, title: t, label: 'Return to Wren (5/5)' };
+    const foe = nearest(enemies, 99999, (e) => e.hp > 0);
+    const p = foe || { x: 1760, y: 2080 };
+    return { x: p.x, y: p.y, title: t, label: `Drive off beasts (${state.kills}/5) — Space to attack` };
   }
-  if (state.questStage.herbs === 'active') {
-    if (state.herbsHeld >= 6) return { x: 1520, y: 1360, label: 'Return herbs to Faye (6/6)' };
+  if (qs.parcel === 'active') {
+    return { x: 2890, y: 1010, title: title('parcel', 'A Parcel for the Lighthouse'), label: 'Deliver parcel to Keeper Ansel' };
+  }
+  if (qs.shrine === 'active') {
+    return { x: 1680, y: 430, title: title('shrine', 'The Pine Shrine'), label: 'Light the shrine brazier (E)' };
+  }
+  if (qs.herbs === 'active') {
+    const t = title('herbs', 'Ember Herbs for Faye');
+    if (state.herbsHeld >= 6) return { x: 1520, y: 1360, title: t, label: 'Return herbs to Faye (6/6)' };
     const next = herbState.find((h) => !h.taken);
-    if (next) return { x: next.x, y: next.y, label: `Gather ember herbs (${state.herbsHeld}/6)` };
+    if (next) return { x: next.x, y: next.y, title: t, label: `Gather ember herbs (${state.herbsHeld}/6)` };
   }
-  if (state.questStage.lanterns === 'available') return { x: 1450, y: 1010, label: 'Speak with Elder Mira' };
-  if (state.questStage.parcel === 'available') return { x: 1450, y: 1010, label: 'Speak with Elder Mira' };
-  if (state.questStage.herbs === 'available') return { x: 1520, y: 1360, label: 'Speak with Faye the Herbalist' };
+  if (qs.fish === 'active') {
+    const t = title('fish', 'Fish for the Bakery');
+    if (state.fishCaught >= 1) return { x: 1580, y: 1090, title: t, label: 'Bring the fish to Tomas (1/1)' };
+    const spot = nearest(FISHING_SPOTS, 99999) || { x: 2830, y: 1260 };
+    return { x: spot.x, y: spot.y, title: t, label: `Catch a fish at a fishing spot (${Math.min(1, state.fishCaught)}/1)` };
+  }
+  if (qs.lanterns === 'available') return { x: 1450, y: 1010, title: 'New Quest', label: 'Speak with Elder Mira' };
+  if (qs.slimes === 'available') return { x: 1310, y: 1210, title: 'New Quest', label: 'Speak with Wren the Smith' };
+  if (qs.parcel === 'available') return { x: 1450, y: 1010, title: 'New Quest', label: 'Speak with Elder Mira' };
+  if (qs.shrine === 'available') return { x: 1450, y: 1010, title: 'New Quest', label: 'Speak with Elder Mira' };
+  if (qs.herbs === 'available') return { x: 1520, y: 1360, title: 'New Quest', label: 'Speak with Faye the Herbalist' };
+  if (qs.fish === 'available') return { x: 1580, y: 1090, title: 'New Quest', label: 'Speak with Tomas the Baker' };
   return null;
 }
 function burst(x, y, color, n) {
@@ -117,6 +171,12 @@ addEventListener('keydown', (e) => {
   if (k === 'm') { state.muted = toggleMute(); toast(state.muted ? 'Sound off' : 'Sound on', 1600); }
   if (k === 'e') interact();
   if (k === 'f') toggleCart();
+  if (k === ' ' || k === 'j') attack();
+  if (k === 'q') drinkPotion();
+  if (k === 'b') openShop();
+  if (k === 'v') sellFish();
+  if (k === '1' && state.shop) buyPotion();
+  if (k === '2' && state.shop) buySword();
 });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 canvas.addEventListener('pointermove', (e) => {
@@ -144,8 +204,140 @@ function nearest(list, maxDist, filter = () => true) {
   return best;
 }
 
+// --- Combat ---
+function attack() {
+  if (!state.started || state.paused || state.riding || state.fishing) return;
+  if (state.time < state.attackCd) return;
+  state.attackCd = state.time + 380;
+  state.swingT = state.time;
+  sfx.swing();
+  const base = 12 + state.swordLv * 7;
+  for (const e of enemies) {
+    if (e.hp <= 0) continue;
+    const dx = e.x - player.x, dy = e.y - player.y;
+    if (Math.hypot(dx, dy) > 95 || dx * player.face < -18) continue;
+    const crit = Math.random() < 0.15;
+    const dmg = Math.round(base * (0.85 + Math.random() * 0.3) * (crit ? 1.6 : 1));
+    e.hp -= dmg;
+    e.hitT = state.time;
+    const d = Math.max(1, Math.hypot(dx, dy));
+    if (!blocked(e.x + (dx / d) * 22, e.y + (dy / d) * 22)) { e.x += (dx / d) * 22; e.y += (dy / d) * 22; }
+    floater(e.x, e.y - 56, crit ? `${dmg}!` : `${dmg}`, crit ? '#ffd97a' : '#ffffff', crit);
+    burst(e.x, e.y - 26, e.kind === 'wolf' ? '#c8c8d8' : '#8ad86a', 10);
+    if (e.hp <= 0) killEnemy(e); else sfx.hit();
+  }
+}
+function killEnemy(e) {
+  e.deadT = state.time;
+  sfx.kill();
+  burst(e.x, e.y - 24, '#ffe9a0', 22);
+  state.drops.push({ kind: 'coin', x: e.x, y: e.y, value: 3 + Math.floor(Math.random() * 5), born: state.time });
+  if (Math.random() < 0.3) state.drops.push({ kind: 'heart', x: e.x + 26, y: e.y + 10, born: state.time });
+  gainXp(e.kind === 'wolf' ? 30 : 18);
+  if (state.questStage.slimes === 'active' && state.kills < 5) {
+    state.kills++;
+    toast(state.kills >= 5 ? 'Beasts driven off (5/5) — return to Wren' : `Beast driven off (${state.kills}/5)`, 2400);
+  }
+}
+function hurtPlayer(dmg, fromX, fromY) {
+  if (state.time - state.hurtT < 350) return;
+  state.hurtT = state.time;
+  player.hp -= dmg;
+  sfx.hurt();
+  floater(player.x, player.y - 84, `-${dmg}`, '#ff8a7a', true);
+  const dx = player.x - fromX, dy = player.y - fromY;
+  const d = Math.max(1, Math.hypot(dx, dy));
+  if (!blocked(player.x + (dx / d) * 30, player.y + (dy / d) * 30)) {
+    player.x += (dx / d) * 30; player.y += (dy / d) * 30;
+  }
+  if (player.hp <= 0) {
+    const lost = Math.min(10, player.coins);
+    player.coins -= lost;
+    player.hp = 100;
+    player.x = VILLAGE.x; player.y = VILLAGE.y + 90;
+    state.riding = false;
+    state.fishing = null;
+    toast(`You wake in the village, ${lost} coins lighter.`, 4200);
+    burst(player.x, player.y - 40, '#a8d8ff', 26);
+  }
+}
+
+// --- Fishing & shop ---
+function startFishing(spot) {
+  state.fishing = { spot, phase: 'wait', at: state.time + 1500 + Math.random() * 1500 };
+  player.face = spot.x >= player.x ? 1 : -1;
+  sfx.fish();
+  toast('Cast… wait for the bite, then press E!', 2400);
+}
+function reelIn() {
+  const f = state.fishing;
+  state.fishing = null;
+  if (f.phase === 'bite') {
+    state.fish++;
+    state.fishCaught++;
+    player.coins += 4;
+    gainXp(12);
+    sfx.fish();
+    floater(player.x, player.y - 84, '+1 fish', '#a8e0ff', true);
+    burst(f.spot.x, f.spot.y - 8, '#a8e0ff', 16);
+    toast(state.questStage.fish === 'active'
+      ? 'Caught a fish! Take it to Tomas at the bakery. +4 coins'
+      : 'Caught a fish! +4 coins — sell it to the merchant (V).', 3000);
+  } else {
+    toast('Too soon — the fish slipped away…', 2200);
+  }
+}
+function merchantNear() {
+  const m = npcs.find((n) => n.id === 'merchant');
+  return m && Math.hypot(m.x - player.x, m.y - player.y) < 140 ? m : null;
+}
+function openShop() {
+  if (!state.started || state.paused) return;
+  if (!merchantNear()) { toast('The merchant trades by the Market Hall.', 2200); return; }
+  state.shop = !state.shop;
+  if (state.shop) sfx.talk();
+}
+function buyPotion() {
+  if (!merchantNear()) return;
+  if (player.coins < 20) { toast('A potion costs 20 coins.', 2000); return; }
+  player.coins -= 20;
+  state.potions++;
+  sfx.buy();
+  floater(player.x, player.y - 84, '+1 potion', '#ff9ab0', true);
+}
+function buySword() {
+  if (!merchantNear()) return;
+  if (state.swordLv >= 3) { toast('Your sword is already master-forged (Lv 3).', 2200); return; }
+  if (player.coins < 60) { toast('A sword upgrade costs 60 coins.', 2000); return; }
+  player.coins -= 60;
+  state.swordLv++;
+  sfx.buy();
+  burst(player.x, player.y - 50, '#ffe9a0', 24);
+  toast(`Sword upgraded to Lv ${state.swordLv}! Damage up.`, 3000);
+}
+function sellFish() {
+  if (!state.started || state.paused) return;
+  if (!merchantNear()) { toast('Sell fish to the merchant by the Market Hall.', 2200); return; }
+  if (state.fish < 1) { toast('No fish to sell — try a fishing spot (E).', 2200); return; }
+  state.fish--;
+  player.coins += 15;
+  sfx.buy();
+  floater(player.x, player.y - 84, '+15 coins', '#ffd97a', true);
+}
+function drinkPotion() {
+  if (!state.started || state.paused) return;
+  if (state.potions < 1) { toast('No potions — the merchant sells them for 20 coins (B).', 2400); return; }
+  if (player.hp >= 100) { toast('Health is already full.', 1800); return; }
+  state.potions--;
+  player.hp = Math.min(100, player.hp + 50);
+  sfx.drink();
+  floater(player.x, player.y - 84, '+50', '#8ae08a', true);
+  burst(player.x, player.y - 40, '#ff9ab0', 14);
+}
+
 function interact() {
   if (!state.started || state.paused) return;
+  if (state.fishing) { reelIn(); return; }
   // Lanterns
   const lantern = nearest(lanternState, 86, (l) => !l.lit);
   if (lantern && state.questStage.lanterns === 'active') {
@@ -167,18 +359,58 @@ function interact() {
     toast(`Ember herb gathered (${state.herbsHeld}/6)`, 2200);
     return;
   }
+  // Shrine brazier
+  if (state.questStage.shrine === 'active' && Math.hypot(1680 - player.x, 430 - player.y) < 110) {
+    sfx.lantern();
+    burst(1680, 400, '#ffcf7a', 34);
+    say('Pine Shrine', 'The brazier catches. Pine smoke curls over the north woods.');
+    completeQuest('shrine');
+    return;
+  }
+  // Fishing spots
+  const spot = nearest(FISHING_SPOTS, 96);
+  if (spot && !state.riding) { startFishing(spot); return; }
   // People
   const npc = nearest(npcs, 104);
   if (!npc) return;
-  if (npc.id === 'mira') {
+  if (npc.id === 'merchant') {
+    state.shop = true;
+    say(npc.name, 'Potions, a keener blade, and I buy fresh fish. Press 1 or 2 to buy, V to sell a fish.');
+  } else if (npc.id === 'wren') {
+    if (state.questStage.slimes === 'available') {
+      state.questStage.slimes = 'active';
+      say(npc.name, questIntro('slimes', 'Slimes and wolves trouble the roads. Drive off five beasts — Space swings your sword.'));
+    } else if (state.questStage.slimes === 'active' && state.kills >= 5) {
+      say(npc.name, 'Five fewer beasts on my roads. The vale owes you, traveller.');
+      completeQuest('slimes');
+    } else if (state.questStage.slimes === 'active') {
+      say(npc.name, `Keep at it — ${state.kills}/5. Watch for red dots on your map, and mind the wolves.`);
+    } else say(npc.name, npc.line || 'A cart beats boots on the coast road.');
+  } else if (npc.id === 'tomas') {
+    if (state.questStage.fish === 'available') {
+      state.questStage.fish = 'active';
+      say(npc.name, questIntro('fish', 'The inn wants a fresh fish for supper. E to cast at a fishing spot, E again when it bites.'));
+    } else if (state.questStage.fish === 'active' && state.fishCaught >= 1) {
+      say(npc.name, 'A fine fresh catch! The inn supper is saved. Thank you, traveller.');
+      state.fish = Math.max(0, state.fish - 1);
+      completeQuest('fish');
+    } else if (state.questStage.fish === 'active') {
+      say(npc.name, 'Lake, river, harbour dock or waterfall pool — any spot will do. E to cast, E on the !');
+    } else say(npc.name, npc.line || 'Fresh ember buns at dawn.');
+  } else if (npc.id === 'mira') {
     if (state.questStage.lanterns === 'available') {
       state.questStage.lanterns = 'active';
-      say(npc.name, QUESTS[0].intro);
+      say(npc.name, questIntro('lanterns', 'Light the five plaza lanterns for me, traveller.'));
     } else if (state.questStage.lanterns === 'active') {
       say(npc.name, 'The plaza lanterns, traveller — press E beside each unlit post.');
     } else if (state.questStage.parcel === 'available') {
       state.questStage.parcel = 'active';
-      say(npc.name, QUESTS[1].intro);
+      say(npc.name, questIntro('parcel', 'Take this parcel east over the bridge to Keeper Ansel.'));
+    } else if (state.questStage.shrine === 'available') {
+      state.questStage.shrine = 'active';
+      say(npc.name, questIntro('shrine', 'The Pine Shrine brazier has gone cold. North through the pines — light it with E.'));
+    } else if (state.questStage.shrine === 'active') {
+      say(npc.name, 'North to the Pine Shrine, traveller. The brazier waits for a spark.');
     } else if (state.questStage.parcel === 'done') {
       say(npc.name, 'The vale sleeps safer with you in it. Explore — the stones glow at night.');
     } else say(npc.name, 'East over the bridge, then follow the coast road to the light.');
@@ -190,7 +422,7 @@ function interact() {
   } else if (npc.id === 'faye') {
     if (state.questStage.herbs === 'available') {
       state.questStage.herbs = 'active';
-      say(npc.name, QUESTS[2].intro);
+      say(npc.name, questIntro('herbs', 'Ember herbs glow by the Old Stones. Bring me six, gently picked.'));
     } else if (state.questStage.herbs === 'active' && state.herbsHeld >= 6) {
       say(npc.name, 'Six, and not one bruised. These will keep the village warm all winter.');
       completeQuest('herbs');
@@ -222,9 +454,12 @@ function blocked(x, y) {
   // River, except the bridge span
   const riverX = 2315 + Math.sin(y * 0.004) * 45;
   if (Math.abs(x - riverX) < 58 && !(y > 1064 && y < 1166)) return true;
-  // Sea
-  if (x > 2910 && y < 1500) return true;
-  if (x > 3000) return true;
+  // Sea, except the harbour dock reaching out to the fishing spot
+  const onDock = y > 1210 && y < 1390 && x < 3050;
+  if (x > 2910 && y < 1500 && !onDock) return true;
+  if (x > 3000 && !onDock) return true;
+  if (Math.abs(x - boat.x) < 72 && Math.abs(y - boat.y) < 36) return true; // moored boat
+  if (Math.hypot(x - 980, y - 560) < 60) return true; // the Great Tree
   // Lake
   if (((x - 520) / 285) ** 2 + ((y - 2050) / 170) ** 2 < 1) return true;
   // Fountain
@@ -297,13 +532,15 @@ function update(dt) {
     player.y -= 0; // rider drawn seated on the cart bench
   }
   // Camera eases after the player
-  state.cam.x += (player.x - state.cam.x) * Math.min(1, dt * 0.006);
-  state.cam.y += (player.y - state.cam.y) * Math.min(1, dt * 0.006);
-  state.cam.x = Math.max(520, Math.min(WORLD.w - 520, state.cam.x));
-  state.cam.y = Math.max(380, Math.min(WORLD.h - 380, state.cam.y));
+  if (!shotMode) {
+    state.cam.x += (player.x - state.cam.x) * Math.min(1, dt * 0.006);
+    state.cam.y += (player.y - state.cam.y) * Math.min(1, dt * 0.006);
+    state.cam.x = Math.max(520, Math.min(WORLD.w - 520, state.cam.x));
+    state.cam.y = Math.max(380, Math.min(WORLD.h - 380, state.cam.y));
+  }
 
-  // NPCs amble around home
-  for (const npc of npcs) {
+  // NPCs amble around home (frozen in screenshot staging)
+  for (const npc of shotMode ? [] : npcs) {
     npc.wait -= dt;
     const d = Math.hypot(npc.tx - npc.x, npc.ty - npc.y);
     if (d < 8) {
@@ -345,6 +582,82 @@ function update(dt) {
     else if (nightAmount() < 0.4) sfx.bird();
   }
   state.particles = state.particles.filter((p) => state.time - p.born < p.life);
+  state.floaters = state.floaters.filter((f) => shotMode || state.time - f.born < 1100);
+
+  // Enemies: chase inside 240, bite on contact, respawn at home after 40 s
+  if (!shotMode) {
+    for (const e of enemies) {
+      if (e.hp <= 0) {
+        if (state.time - e.deadT > 40000) { e.hp = e.maxHp; e.x = e.homeX; e.y = e.homeY; }
+        continue;
+      }
+      const dx = player.x - e.x, dy = player.y - e.y;
+      const d = Math.hypot(dx, dy);
+      e.moving = d < 240 && d > 36;
+      if (e.moving) {
+        e.face = dx > 0 ? 1 : -1;
+        const sp = (e.kind === 'wolf' ? 128 : 62) * (dt / 1000);
+        const hop = e.kind === 'slime' ? 0.55 + Math.abs(Math.sin(state.time * 0.008 + e.phase)) * 0.7 : 1;
+        if (!blocked(e.x + (dx / d) * sp * hop, e.y)) e.x += (dx / d) * sp * hop;
+        if (!blocked(e.x, e.y + (dy / d) * sp * hop)) e.y += (dy / d) * sp * hop;
+      }
+      e.atkCd -= dt;
+      if (d < 44 && e.atkCd <= 0 && !state.riding) {
+        e.atkCd = 950;
+        hurtPlayer(e.kind === 'wolf' ? 13 : 8, e.x, e.y);
+      }
+    }
+  }
+  // Drops: coins and healing hearts
+  state.drops = state.drops.filter((drop) => {
+    if (Math.hypot(drop.x - player.x, drop.y - player.y) < 42) {
+      if (drop.kind === 'coin') {
+        player.coins += drop.value;
+        sfx.coin();
+        floater(drop.x, drop.y - 40, `+${drop.value}`, '#ffd97a');
+      } else {
+        player.hp = Math.min(100, player.hp + 25);
+        sfx.drink();
+        floater(drop.x, drop.y - 40, '+25', '#8ae08a', true);
+      }
+      burst(drop.x, drop.y - 16, drop.kind === 'coin' ? '#f2c14e' : '#ff8aa0', 8);
+      return false;
+    }
+    return state.time - drop.born < 60000;
+  });
+  // Fishing timer: bite window, walking away cancels
+  if (state.fishing && !shotMode) {
+    const f = state.fishing;
+    if (Math.hypot(f.spot.x - player.x, f.spot.y - player.y) > 120) {
+      state.fishing = null;
+      toast('You reel in and move on.', 1600);
+    } else if (f.phase === 'wait' && state.time >= f.at) {
+      f.phase = 'bite';
+      f.at = state.time + 1100;
+      sfx.fish();
+    } else if (f.phase === 'bite' && state.time >= f.at) {
+      state.fishing = null;
+      toast('It got away… cast again with E.', 2200);
+    }
+  }
+  if (state.shop && !merchantNear()) state.shop = false;
+  // Ambient motes: fireflies by night, petals by day near village / Great Tree
+  state.ambientT -= dt;
+  if (state.ambientT <= 0) {
+    state.ambientT = 260;
+    const night = nightAmount();
+    const nearBloom = Math.hypot(player.x - VILLAGE.x, player.y - VILLAGE.y) < 620
+      || Math.hypot(player.x - 980, player.y - 560) < 520;
+    if ((night > 0.4 || nearBloom) && state.ambient.length < 46) {
+      state.ambient.push({
+        kind: night > 0.4 ? 'firefly' : 'petal',
+        x: player.x + (Math.random() - 0.5) * 900,
+        y: player.y + (Math.random() - 0.5) * 620,
+        phase: Math.random() * 6.28, born: state.time, life: 7000 + Math.random() * 5000,
+      });
+    }
+  }
+  state.ambient = state.ambient.filter((a) => state.time - a.born < a.life);
 }
 
 function nightAmount() {
@@ -412,6 +725,52 @@ function drawWorld() {
     }
   }
 
+  // Fishing spots: ripple rings and a little wooden sign
+  for (const spot of FISHING_SPOTS) {
+    if (!inView(spot.x, spot.y, 120)) continue;
+    const [x, y] = project(spot.x, spot.y);
+    for (let i = 0; i < 3; i++) {
+      const r = Math.max(0.1, ((state.time * 0.02 + i * 16) % 48)) * z;
+      g.strokeStyle = `rgba(220,245,255,${0.5 - r / (110 * z)})`;
+      g.lineWidth = 2;
+      g.beginPath(); g.ellipse(x, y, r, r * 0.42, 0, 0, 6.29); g.stroke();
+    }
+    g.fillStyle = '#7a5a38';
+    g.fillRect(x - 3 * z, y - 44 * z, 6 * z, 44 * z);
+    g.fillStyle = '#a87c4c';
+    roundRect(x - 17 * z, y - 62 * z, 34 * z, 22 * z, 4 * z); g.fill();
+    g.strokeStyle = 'rgba(80,55,25,0.8)';
+    g.lineWidth = 1.6;
+    roundRect(x - 17 * z, y - 62 * z, 34 * z, 22 * z, 4 * z); g.stroke();
+    // Fish glyph on the sign
+    g.fillStyle = '#f6ecd4';
+    g.beginPath(); g.ellipse(x - 3 * z, y - 51 * z, 8 * z, 4.6 * z, 0, 0, 6.29); g.fill();
+    g.beginPath();
+    g.moveTo(x + 4 * z, y - 51 * z); g.lineTo(x + 11 * z, y - 56 * z); g.lineTo(x + 11 * z, y - 46 * z);
+    g.closePath(); g.fill();
+    if (spot.name && Math.hypot(spot.x - player.x, spot.y - player.y) < 230) label(x, y - 84 * z, spot.name);
+  }
+  // Drops on the ground
+  for (const drop of state.drops) {
+    if (!inView(drop.x, drop.y, 80)) continue;
+    const [x, y] = project(drop.x, drop.y);
+    const bob = Math.sin(state.time * 0.006 + drop.x) * 4;
+    if (drop.kind === 'coin') {
+      g.fillStyle = '#f2c14e';
+      g.beginPath(); g.ellipse(x, y - 12 + bob, 8, 10, 0, 0, 6.29); g.fill();
+      g.fillStyle = '#ffe9a0';
+      g.beginPath(); g.ellipse(x, y - 12 + bob, 4.4, 6, 0, 0, 6.29); g.fill();
+    } else {
+      g.fillStyle = '#e85a78';
+      const s = z * 1.1;
+      g.beginPath();
+      g.moveTo(x, y - 6 + bob);
+      g.bezierCurveTo(x - 14 * s, y - 20 * s + bob, x - 6 * s, y - 32 * s + bob, x, y - 22 * s + bob);
+      g.bezierCurveTo(x + 6 * s, y - 32 * s + bob, x + 14 * s, y - 20 * s + bob, x, y - 6 + bob);
+      g.fill();
+    }
+  }
+
   // Depth-sorted entities
   const drawables = [];
   for (const tree of trees) if (inView(tree.x, tree.y)) drawables.push({ y: tree.y, fn: () => drawTree(g, project, z, tree, state.time) });
@@ -421,6 +780,15 @@ function drawWorld() {
   drawables.push({ y: 1480, fn: () => drawWindmill(g, project, z, state.time) });
   drawables.push({ y: 2160, fn: () => drawStones(g, project, z, state.time, night) });
   drawables.push({ y: 470, fn: () => drawShrine(g, project, z) });
+  drawables.push({ y: 600, fn: () => drawGiantTree(g, project, z, state.time) });
+  drawables.push({ y: 620, fn: () => drawWaterfall(g, project, z, state.time) });
+  drawables.push({ y: 1090, fn: () => drawBunting(g, project, z, state.time, night) });
+  drawables.push({ y: boat.y + 10, fn: () => drawBoat(g, project, z, boat, state.time) });
+  for (const e of enemies) {
+    if (e.hp > 0 && inView(e.x, e.y, 200)) {
+      drawables.push({ y: e.y, fn: () => drawEnemy(g, project, z, e, state.time) });
+    }
+  }
   for (const l of lanternState) drawables.push({ y: l.y, fn: () => drawLantern(g, project, z, l, l.lit, state.time, night) });
   for (const npc of npcs) {
     drawables.push({
@@ -471,12 +839,109 @@ function drawWorld() {
     }
   }
   drawSky(night);
+
+  // Ambient motes above the night wash so fireflies actually glow
+  for (const a of state.ambient) {
+    const driftX = Math.sin(state.time * 0.0011 + a.phase) * 34;
+    const driftY = Math.cos(state.time * 0.0009 + a.phase * 1.7) * 20
+      + (a.kind === 'petal' ? ((state.time * 0.014 + a.phase * 40) % 90) - 45 : 0);
+    const [x, y] = project(a.x + driftX, a.y + driftY);
+    if (x < -20 || x > VIEW.w + 20 || y < -20 || y > VIEW.h + 20) continue;
+    if (a.kind === 'firefly') {
+      const glow = 0.35 + Math.abs(Math.sin(state.time * 0.003 + a.phase)) * 0.65;
+      const grad = g.createRadialGradient(x, y, 0, x, y, 15);
+      grad.addColorStop(0, `rgba(255,240,160,${0.75 * glow})`);
+      grad.addColorStop(1, 'rgba(255,240,160,0)');
+      g.fillStyle = grad;
+      g.beginPath(); g.arc(x, y, 15, 0, 6.29); g.fill();
+      g.fillStyle = '#fff6c8';
+      g.beginPath(); g.arc(x, y, 2.2, 0, 6.29); g.fill();
+    } else {
+      g.save();
+      g.translate(x, y);
+      g.rotate(state.time * 0.002 + a.phase);
+      g.fillStyle = 'rgba(255,205,220,0.85)';
+      g.beginPath(); g.ellipse(0, 0, 6, 3.4, 0, 0, 6.29); g.fill();
+      g.restore();
+    }
+  }
+  // Sword swing arc
+  const swingAge = state.time - state.swingT;
+  if (swingAge < 210 || shotMode === 'night') {
+    const [px, py] = project(player.x, player.y - 44);
+    const prog = shotMode === 'night' ? 0.55 : swingAge / 210;
+    const r = 86 * z;
+    const a0 = player.face > 0 ? -1.25 + prog * 1.9 : Math.PI + 1.25 - prog * 1.9;
+    g.save();
+    g.globalAlpha = 0.85 * (1 - prog * 0.55);
+    g.strokeStyle = '#eaf6ff';
+    g.lineWidth = 13 * z;
+    g.lineCap = 'round';
+    g.beginPath(); g.arc(px, py, r, a0, a0 + player.face * 1.15, player.face < 0); g.stroke();
+    g.strokeStyle = 'rgba(150,210,255,0.75)';
+    g.lineWidth = 26 * z;
+    g.beginPath(); g.arc(px, py, r - 8 * z, a0, a0 + player.face * 0.95, player.face < 0); g.stroke();
+    g.restore();
+  }
+  // Fishing line, bobber and bite cue
+  if (state.fishing) {
+    const f = state.fishing;
+    const [px, py] = project(player.x + player.face * 24, player.y - 58);
+    const bobY = f.spot.y + Math.sin(state.time * 0.005) * 3;
+    const [bx, by] = project(f.spot.x, bobY);
+    g.strokeStyle = 'rgba(246,236,212,0.85)';
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.moveTo(px, py);
+    g.quadraticCurveTo((px + bx) / 2, Math.min(py, by) - 46, bx, by - 8);
+    g.stroke();
+    g.strokeStyle = '#7a5a38';
+    g.lineWidth = 3.4;
+    g.beginPath();
+    g.moveTo(px - player.face * 16, py + 22);
+    g.lineTo(px + player.face * 26, py - 30);
+    g.stroke();
+    g.fillStyle = '#e85a4a';
+    g.beginPath(); g.arc(bx, by - 8, 6, 0, 6.29); g.fill();
+    g.fillStyle = '#ffffff';
+    g.beginPath(); g.arc(bx, by - 11, 3.4, 0, 6.29); g.fill();
+    if (f.phase === 'bite') {
+      const bounce = Math.abs(Math.sin(state.time * 0.02)) * 12;
+      g.fillStyle = '#ffd97a';
+      g.strokeStyle = 'rgba(90,60,10,0.9)';
+      g.lineWidth = 2;
+      g.beginPath(); g.arc(bx, by - 52 - bounce, 17, 0, 6.29); g.fill(); g.stroke();
+      g.fillStyle = '#5a3c0a';
+      g.font = 'bold 24px Georgia, serif';
+      g.textAlign = 'center';
+      g.fillText('!', bx, by - 44 - bounce);
+      g.textAlign = 'left';
+    }
+  }
+  // Damage / pickup floaters
+  for (const f of state.floaters) {
+    const age = shotMode ? 320 : state.time - f.born;
+    const [x, y] = project(f.x, f.y - age * 0.045);
+    g.globalAlpha = Math.max(0, 1 - age / 1100);
+    g.font = f.big ? '700 27px Georgia, serif' : '700 19px Georgia, serif';
+    g.textAlign = 'center';
+    g.lineWidth = 4;
+    g.strokeStyle = 'rgba(20,24,20,0.75)';
+    g.strokeText(f.text, x, y);
+    g.fillStyle = f.color;
+    g.fillText(f.text, x, y);
+    g.globalAlpha = 1;
+    g.textAlign = 'left';
+  }
 }
 
 function isQuestGiver(npc) {
-  if (npc.id === 'mira') return state.questStage.lanterns === 'available' || state.questStage.parcel === 'available';
-  if (npc.id === 'faye') return state.questStage.herbs === 'available' || (state.questStage.herbs === 'active' && state.herbsHeld >= 6);
-  if (npc.id === 'keeper') return state.questStage.parcel === 'active';
+  const qs = state.questStage;
+  if (npc.id === 'mira') return qs.lanterns === 'available' || qs.parcel === 'available' || qs.shrine === 'available';
+  if (npc.id === 'faye') return qs.herbs === 'available' || (qs.herbs === 'active' && state.herbsHeld >= 6);
+  if (npc.id === 'keeper') return qs.parcel === 'active';
+  if (npc.id === 'wren') return qs.slimes === 'available' || (qs.slimes === 'active' && state.kills >= 5);
+  if (npc.id === 'tomas') return qs.fish === 'available' || (qs.fish === 'active' && state.fishCaught >= 1);
   return false;
 }
 function marker(x, y) {
@@ -649,6 +1114,26 @@ function drawMinimap(x, y, w, h, big = false) {
       g.fillText(lm.name, mx(lm.x) + 9, my(lm.y) + 5);
     }
   }
+  // Fishing spots, merchant and nearby beasts
+  g.fillStyle = '#7ad8f2';
+  for (const spot of FISHING_SPOTS) {
+    g.beginPath(); g.arc(mx(spot.x), my(spot.y), big ? 5 : 3.2, 0, 6.29); g.fill();
+  }
+  const merchant = npcs.find((n) => n.id === 'merchant');
+  if (merchant) {
+    g.fillStyle = '#f2c14e';
+    g.beginPath(); g.arc(mx(merchant.x), my(merchant.y), big ? 8 : 6, 0, 6.29); g.fill();
+    g.fillStyle = '#5a3c0a';
+    g.font = 'bold 10px Georgia, serif';
+    g.textAlign = 'center';
+    g.fillText('$', mx(merchant.x), my(merchant.y) + 3.5);
+    g.textAlign = 'left';
+  }
+  for (const e of enemies) {
+    if (e.hp <= 0 || (!big && Math.hypot(e.x - player.x, e.y - player.y) > 760)) continue;
+    g.fillStyle = '#e84a4a';
+    g.beginPath(); g.arc(mx(e.x), my(e.y), big ? 4.6 : 3.4, 0, 6.29); g.fill();
+  }
   g.fillStyle = '#f6ecd4';
   g.beginPath(); g.arc(mx(VILLAGE.x), my(VILLAGE.y), big ? 6 : 4, 0, 6.29); g.fill();
   if (big) {
@@ -673,97 +1158,264 @@ function drawMinimap(x, y, w, h, big = false) {
   g.fillText(big ? 'EMBERFALL VALE' : 'VALE MAP', x + 2, y - 12);
 }
 
+function drawAvatar(cx, cy, r) {
+  const grad = g.createRadialGradient(cx - r * 0.3, cy - r * 0.4, r * 0.2, cx, cy, r);
+  grad.addColorStop(0, '#ffe9c8');
+  grad.addColorStop(1, '#f2b98a');
+  g.fillStyle = grad;
+  g.beginPath(); g.arc(cx, cy, r, 0, 6.29); g.fill();
+  // Hair cap and fringe
+  g.fillStyle = player.hair;
+  g.beginPath(); g.arc(cx, cy - r * 0.12, r * 0.98, Math.PI * 1.02, Math.PI * 1.98); g.fill();
+  g.beginPath(); g.ellipse(cx, cy - r * 0.52, r * 0.92, r * 0.42, 0, 0, 6.29); g.fill();
+  // Eyes and smile
+  g.fillStyle = '#2c2018';
+  g.beginPath(); g.arc(cx - r * 0.34, cy + r * 0.05, r * 0.09, 0, 6.29); g.fill();
+  g.beginPath(); g.arc(cx + r * 0.34, cy + r * 0.05, r * 0.09, 0, 6.29); g.fill();
+  g.strokeStyle = '#8a5a3a';
+  g.lineWidth = 2.2;
+  g.beginPath(); g.arc(cx, cy + r * 0.28, r * 0.34, 0.25, Math.PI - 0.25); g.stroke();
+  // Scarf and cloak shoulders
+  g.fillStyle = player.scarf;
+  g.beginPath(); g.ellipse(cx, cy + r * 0.88, r * 0.78, r * 0.34, 0, 0, 6.29); g.fill();
+  g.fillStyle = player.cloak;
+  g.beginPath(); g.ellipse(cx, cy + r * 1.12, r * 0.95, r * 0.4, 0, 0, 6.29); g.fill();
+  g.strokeStyle = '#f2c14e';
+  g.lineWidth = 3;
+  g.beginPath(); g.arc(cx, cy, r, 0, 6.29); g.stroke();
+  // Level badge
+  g.fillStyle = '#2c3a2c';
+  g.beginPath(); g.arc(cx + r * 0.78, cy + r * 0.78, r * 0.42, 0, 6.29); g.fill();
+  g.strokeStyle = '#f2c14e';
+  g.lineWidth = 2;
+  g.beginPath(); g.arc(cx + r * 0.78, cy + r * 0.78, r * 0.42, 0, 6.29); g.stroke();
+  g.fillStyle = '#ffe9a0';
+  g.font = '700 15px Georgia, serif';
+  g.textAlign = 'center';
+  g.fillText(`${player.level}`, cx + r * 0.78, cy + r * 0.78 + 5);
+  g.textAlign = 'left';
+}
+
+function drawHotbar() {
+  const slots = [
+    { key: 'Space', count: state.swordLv ? `Lv${state.swordLv}` : '', kind: 'sword' },
+    { key: 'Q', count: `${state.potions}`, kind: 'potion' },
+    { key: '', count: `${state.fish}`, kind: 'fish' },
+    { key: '', count: `${state.herbsHeld}`, kind: 'herb' },
+    { key: '', count: `${player.coins}`, kind: 'coin' },
+  ];
+  const size = 58, gap = 8;
+  const totalW = slots.length * size + (slots.length - 1) * gap;
+  const x0 = VIEW.w / 2 - totalW / 2, y0 = VIEW.h - 122;
+  g.fillStyle = 'rgba(16,22,18,0.55)';
+  roundRect(x0 - 10, y0 - 10, totalW + 20, size + 20, 16); g.fill();
+  slots.forEach((slot, i) => {
+    const x = x0 + i * (size + gap), y = y0;
+    g.fillStyle = 'rgba(246,236,212,0.13)';
+    roundRect(x, y, size, size, 12); g.fill();
+    g.strokeStyle = 'rgba(242,193,78,0.65)';
+    g.lineWidth = 1.6;
+    roundRect(x, y, size, size, 12); g.stroke();
+    const cx = x + size / 2, cy = y + size / 2 - 2;
+    if (slot.kind === 'sword') {
+      g.strokeStyle = '#eaf2f8';
+      g.lineWidth = 5;
+      g.lineCap = 'round';
+      g.beginPath(); g.moveTo(cx - 13, cy + 13); g.lineTo(cx + 14, cy - 14); g.stroke();
+      g.strokeStyle = '#f2c14e';
+      g.lineWidth = 4;
+      g.beginPath(); g.moveTo(cx - 15, cy + 5); g.lineTo(cx - 5, cy + 15); g.stroke();
+      g.strokeStyle = '#7a5a38';
+      g.beginPath(); g.moveTo(cx - 13, cy + 13); g.lineTo(cx - 18, cy + 18); g.stroke();
+    } else if (slot.kind === 'potion') {
+      g.fillStyle = '#e85a78';
+      g.beginPath(); g.arc(cx, cy + 7, 13, 0, 6.29); g.fill();
+      g.fillStyle = '#ffb0c0';
+      g.beginPath(); g.arc(cx - 4, cy + 3, 4.5, 0, 6.29); g.fill();
+      g.fillStyle = '#c8d8e0';
+      g.fillRect(cx - 4, cy - 14, 8, 10);
+      g.fillStyle = '#a87c4c';
+      g.fillRect(cx - 5, cy - 18, 10, 6);
+    } else if (slot.kind === 'fish') {
+      g.fillStyle = '#7ab8d8';
+      g.beginPath(); g.ellipse(cx - 3, cy, 15, 8.5, 0, 0, 6.29); g.fill();
+      g.beginPath();
+      g.moveTo(cx + 10, cy); g.lineTo(cx + 20, cy - 9); g.lineTo(cx + 20, cy + 9);
+      g.closePath(); g.fill();
+      g.fillStyle = '#20301f';
+      g.beginPath(); g.arc(cx - 10, cy - 2, 2.2, 0, 6.29); g.fill();
+    } else if (slot.kind === 'herb') {
+      g.strokeStyle = '#5a9a4a';
+      g.lineWidth = 3.4;
+      for (let j = -1; j <= 1; j++) {
+        g.beginPath();
+        g.moveTo(cx, cy + 16);
+        g.quadraticCurveTo(cx + j * 8, cy, cx + j * 12, cy - 14);
+        g.stroke();
+      }
+      g.fillStyle = '#ff9a4a';
+      for (let j = -1; j <= 1; j++) {
+        g.beginPath(); g.arc(cx + j * 12, cy - 16, 5.5, 0, 6.29); g.fill();
+      }
+    } else {
+      g.fillStyle = '#f2c14e';
+      g.beginPath(); g.arc(cx, cy, 15, 0, 6.29); g.fill();
+      g.fillStyle = '#ffe9a0';
+      g.beginPath(); g.arc(cx, cy, 9, 0, 6.29); g.fill();
+      g.fillStyle = '#b5772e';
+      g.font = '700 14px Georgia, serif';
+      g.textAlign = 'center';
+      g.fillText('¢', cx, cy + 5);
+      g.textAlign = 'left';
+    }
+    if (slot.key) {
+      g.fillStyle = 'rgba(20,28,22,0.85)';
+      const kw = g.measureText(slot.key).width + 12;
+      g.font = '600 11px Georgia, serif';
+      roundRect(x + 4, y + 4, Math.max(20, kw), 16, 8); g.fill();
+      g.fillStyle = '#f6ecd4';
+      g.fillText(slot.key, x + 9, y + 16);
+    }
+    if (slot.count) {
+      g.font = '700 16px Georgia, serif';
+      g.textAlign = 'right';
+      g.lineWidth = 3.5;
+      g.strokeStyle = 'rgba(20,24,20,0.8)';
+      g.strokeText(slot.count, x + size - 7, y + size - 7);
+      g.fillStyle = '#ffffff';
+      g.fillText(slot.count, x + size - 7, y + size - 7);
+      g.textAlign = 'left';
+    }
+  });
+}
+
+function drawShop() {
+  const x = VIEW.w / 2 - 230, y = VIEW.h / 2 - 150;
+  g.fillStyle = 'rgba(22,28,22,0.94)';
+  roundRect(x, y, 460, 252, 18); g.fill();
+  g.strokeStyle = 'rgba(242,193,78,0.9)';
+  g.lineWidth = 2;
+  roundRect(x, y, 460, 252, 18); g.stroke();
+  g.fillStyle = '#f2c14e';
+  g.font = '700 24px Georgia, serif';
+  g.textAlign = 'center';
+  g.fillText('Merchant’s Stall', VIEW.w / 2, y + 42);
+  g.font = '600 18px Georgia, serif';
+  g.fillStyle = '#f6ecd4';
+  g.textAlign = 'left';
+  g.fillText(`1 — Healing potion (+50 HP)`, x + 42, y + 92);
+  g.fillText(`2 — Sword upgrade (now Lv ${state.swordLv}/3)`, x + 42, y + 132);
+  g.fillText(`V — Sell a fish (you hold ${state.fish})`, x + 42, y + 172);
+  g.textAlign = 'right';
+  g.fillStyle = '#ffd97a';
+  g.fillText('20¢', x + 418, y + 92);
+  g.fillText('60¢', x + 418, y + 132);
+  g.fillText('+15¢', x + 418, y + 172);
+  g.textAlign = 'center';
+  g.fillStyle = '#cfd8c8';
+  g.font = '16px Georgia, serif';
+  g.fillText(`Your purse: ${player.coins} coins · B or walk away to close`, VIEW.w / 2, y + 218);
+  g.textAlign = 'left';
+}
+
 function drawHUD() {
-  // Status panel
+  // Hurt vignette: red edges flash when bitten
+  const hurtAge = shotMode ? 500 : state.time - state.hurtT;
+  if (hurtAge < 650) {
+    const a = 0.42 * (1 - hurtAge / 650);
+    const grad = g.createRadialGradient(VIEW.w / 2, VIEW.h / 2, 300, VIEW.w / 2, VIEW.h / 2, 760);
+    grad.addColorStop(0, 'rgba(200,40,30,0)');
+    grad.addColorStop(1, `rgba(200,40,30,${a})`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, VIEW.w, VIEW.h);
+  }
+  // Status panel with avatar portrait
   g.fillStyle = 'rgba(20,28,22,0.62)';
-  roundRect(16, 14, 258, 104, 16); g.fill();
+  roundRect(16, 14, 316, 122, 16); g.fill();
   g.strokeStyle = 'rgba(242,193,78,0.55)';
   g.lineWidth = 1.6;
-  roundRect(16, 14, 258, 104, 16); g.stroke();
+  roundRect(16, 14, 316, 122, 16); g.stroke();
+  drawAvatar(58, 66, 34);
   g.fillStyle = '#f6ecd4';
   g.font = '700 19px Georgia, serif';
   g.textAlign = 'left';
-  g.fillText(`Traveller  ·  Lv ${player.level}`, 32, 42);
-  bar(32, 52, 220, player.hp / 100, '#c45a4a', `Health ${Math.round(player.hp)}`);
-  bar(32, 76, 220, player.stamina / 100, '#7ab657', 'Stamina');
-  // Coins and clock
-  g.fillStyle = '#f2c14e';
-  g.beginPath(); g.arc(42, 140, 10, 0, 6.29); g.fill();
-  g.fillStyle = '#ffe9a0';
-  g.beginPath(); g.arc(42, 140, 5.5, 0, 6.29); g.fill();
-  g.fillStyle = '#ffffff';
-  g.font = '700 19px Georgia, serif';
-  g.fillText(`${player.coins}`, 60, 147);
+  g.fillText(`Traveller · Lv ${player.level}`, 108, 42);
+  bar(108, 52, 204, player.hp / 100, '#c45a4a', `Health ${Math.round(player.hp)}`);
+  bar(108, 76, 204, player.stamina / 100, '#7ab657', 'Stamina');
+  bar(108, 100, 204, player.xp / (player.level * 100), '#8a7ad8', `XP ${player.xp}/${player.level * 100}`);
+  // Clock and weather
   const hours = Math.floor(state.dayT * 24);
   const mins = Math.floor((state.dayT * 24 - hours) * 60);
   const clock = `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
   g.fillStyle = 'rgba(20,28,22,0.62)';
-  roundRect(112, 124, 150, 32, 16); g.fill();
+  roundRect(16, 146, 168, 32, 16); g.fill();
   g.fillStyle = nightAmount() > 0.5 ? '#cfd8ff' : '#ffd97a';
-  g.beginPath(); g.arc(132, 140, 8, 0, 6.29); g.fill();
+  g.beginPath(); g.arc(38, 162, 8, 0, 6.29); g.fill();
   g.fillStyle = '#f6ecd4';
   g.font = '600 16px Georgia, serif';
-  g.fillText(`${clock}  ${state.weather === 'rain' ? 'Rain' : 'Clear'}`, 148, 146);
+  g.fillText(`${clock}  ${state.weather === 'rain' ? 'Rain' : 'Clear'}`, 54, 168);
 
   drawMinimap(VIEW.w - 224, 48, 196, 147);
 
-  // Quest tracker
+  // Quest tracker with the quest title
   const obj = activeObjective();
   if (obj) {
     g.fillStyle = 'rgba(20,28,22,0.66)';
-    roundRect(16, 168, 300, 64, 14); g.fill();
+    roundRect(16, 190, 316, 72, 14); g.fill();
     g.strokeStyle = 'rgba(242,193,78,0.55)';
-    roundRect(16, 168, 300, 64, 14); g.stroke();
+    roundRect(16, 190, 316, 72, 14); g.stroke();
     g.fillStyle = '#f2c14e';
-    g.font = '700 13px Georgia, serif';
-    g.fillText('QUEST', 32, 190);
-    g.fillStyle = '#f6ecd4';
-    g.font = '600 17px Georgia, serif';
-    g.fillText(obj.label, 32, 214);
+    g.font = '700 15px Georgia, serif';
+    g.fillText(obj.title || 'Quest', 32, 214);
     const dist = Math.round(Math.hypot(obj.x - player.x, obj.y - player.y) / 10);
     g.fillStyle = '#cfd8c8';
     g.font = '14px Georgia, serif';
     g.textAlign = 'right';
-    g.fillText(`${dist} m`, 300, 190);
+    g.fillText(`${dist} m`, 316, 214);
     g.textAlign = 'left';
+    g.fillStyle = '#f6ecd4';
+    g.font = '600 16px Georgia, serif';
+    wrapText(obj.label, 32, 240, 284, 20);
   }
-  // Context prompt
+  drawHotbar();
+  // Context prompt above the hotbar
   const prompt = contextPrompt();
   if (prompt) {
     g.font = '600 17px Georgia, serif';
     const w = g.measureText(prompt).width + 44;
     g.fillStyle = 'rgba(20,28,22,0.78)';
-    roundRect(VIEW.w / 2 - w / 2, VIEW.h - 104, w, 40, 20); g.fill();
+    roundRect(VIEW.w / 2 - w / 2, VIEW.h - 176, w, 40, 20); g.fill();
     g.strokeStyle = 'rgba(242,193,78,0.8)';
-    roundRect(VIEW.w / 2 - w / 2, VIEW.h - 104, w, 40, 20); g.stroke();
+    roundRect(VIEW.w / 2 - w / 2, VIEW.h - 176, w, 40, 20); g.stroke();
     g.fillStyle = '#f6ecd4';
     g.textAlign = 'center';
-    g.fillText(prompt, VIEW.w / 2, VIEW.h - 78);
+    g.fillText(prompt, VIEW.w / 2, VIEW.h - 150);
     g.textAlign = 'left';
   }
   // Controls strip
   g.fillStyle = 'rgba(16,22,18,0.55)';
-  roundRect(VIEW.w / 2 - 330, VIEW.h - 48, 660, 34, 17); g.fill();
+  roundRect(VIEW.w / 2 - 360, VIEW.h - 48, 720, 34, 17); g.fill();
   g.fillStyle = '#e8e0c8';
   g.font = '15px Georgia, serif';
   g.textAlign = 'center';
-  g.fillText('WASD move · Shift sprint · E talk / use · F cart · N map · H help · M sound', VIEW.w / 2, VIEW.h - 26);
+  g.fillText('WASD move · Space attack · E talk / use · Q potion · F cart · N map · H help', VIEW.w / 2, VIEW.h - 26);
   g.textAlign = 'left';
 
   if (state.toast && state.time < state.toastT) banner(state.toast, 86);
   if (state.dialog && state.time < state.dialogT) {
     g.fillStyle = 'rgba(22,26,22,0.88)';
-    roundRect(VIEW.w / 2 - 380, VIEW.h - 196, 760, 82, 16); g.fill();
+    roundRect(VIEW.w / 2 - 380, VIEW.h - 292, 760, 82, 16); g.fill();
     g.strokeStyle = 'rgba(242,193,78,0.85)';
     g.lineWidth = 2;
-    roundRect(VIEW.w / 2 - 380, VIEW.h - 196, 760, 82, 16); g.stroke();
+    roundRect(VIEW.w / 2 - 380, VIEW.h - 292, 760, 82, 16); g.stroke();
     g.fillStyle = '#f2c14e';
     g.font = '700 17px Georgia, serif';
-    g.fillText(state.dialog.name, VIEW.w / 2 - 352, VIEW.h - 166);
+    g.fillText(state.dialog.name, VIEW.w / 2 - 352, VIEW.h - 262);
     g.fillStyle = '#f6ecd4';
     g.font = '18px Georgia, serif';
-    wrapText(state.dialog.line, VIEW.w / 2 - 352, VIEW.h - 140, 704, 23);
+    wrapText(state.dialog.line, VIEW.w / 2 - 352, VIEW.h - 236, 704, 23);
   }
+  if (state.shop) drawShop();
   if (state.bigMap) {
     g.fillStyle = 'rgba(10,16,14,0.72)';
     g.fillRect(0, 0, VIEW.w, VIEW.h);
@@ -772,15 +1424,23 @@ function drawHUD() {
   if (state.help) drawHelp();
   if (state.paused) banner('Paused — press P to continue', VIEW.h / 2);
 }
-
 function contextPrompt() {
   if (!state.started) return '';
+  if (state.fishing) return state.fishing.phase === 'bite' ? 'E — reel it in!' : 'Fishing… wait for the !';
   if (state.riding) return 'F — hop down from the cart';
-  if (Math.hypot(cart.x - player.x, cart.y - player.y) < 130) return 'F — ride the horse cart';
+  if (merchantNear()) return 'E / B — merchant’s stall · V — sell fish (15¢)';
   const lantern = nearest(lanternState, 86, (l) => !l.lit);
   if (lantern && state.questStage.lanterns === 'active') return 'E — light this lantern';
+  if (state.questStage.shrine === 'active' && Math.hypot(1680 - player.x, 430 - player.y) < 110) {
+    return 'E — light the shrine brazier';
+  }
   const herb = nearest(herbState, 72, (h) => !h.taken);
   if (herb && state.questStage.herbs === 'active') return 'E — pick ember herb';
+  const spot = nearest(FISHING_SPOTS, 96);
+  if (spot) return `E — fish${spot.name ? ` at ${spot.name}` : ''}`;
+  if (Math.hypot(cart.x - player.x, cart.y - player.y) < 130) return 'F — ride the horse cart';
+  const foe = nearest(enemies, 150, (e) => e.hp > 0);
+  if (foe) return 'Space — swing your sword!';
   const npc = nearest(npcs, 104);
   if (npc) return `E — talk to ${npc.name}`;
   return '';
@@ -815,30 +1475,33 @@ function drawHelp() {
   g.fillStyle = 'rgba(10,16,14,0.78)';
   g.fillRect(0, 0, VIEW.w, VIEW.h);
   g.fillStyle = 'rgba(24,32,26,0.96)';
-  roundRect(340, 120, 600, 470, 20); g.fill();
+  roundRect(320, 84, 640, 552, 20); g.fill();
   g.strokeStyle = 'rgba(242,193,78,0.85)';
   g.lineWidth = 2;
-  roundRect(340, 120, 600, 470, 20); g.stroke();
+  roundRect(320, 84, 640, 552, 20); g.stroke();
   g.fillStyle = '#f2c14e';
   g.font = '700 30px Georgia, serif';
   g.textAlign = 'center';
-  g.fillText('How to play', VIEW.w / 2, 172);
+  g.fillText('How to play', VIEW.w / 2, 134);
   g.fillStyle = '#f6ecd4';
   g.font = '19px Georgia, serif';
   const lines = [
     'WASD / arrows — walk the vale (or hold the mouse)',
     'Shift — sprint (watch your stamina)',
-    'E — talk, light lanterns, pick herbs',
+    'Space / J — swing your sword at slimes and wolves',
+    'E — talk, light lanterns, pick herbs, cast a line',
+    'Fishing — E to cast, E again when the ! pops',
+    'Q — drink a potion (+50 HP)',
+    'B — merchant’s stall: 1 potion · 2 sword · V sell fish',
     'F — ride or leave the horse cart by the stable',
     'Mouse wheel — zoom · N — big map · P — pause',
     'M — sound on/off · H — this help',
     '',
-    'Follow the golden route on the map to your quest.',
-    'Cross the river by the bridge; the coast road',
-    'runs east to Dawnspire Lighthouse. Night falls,',
-    'rain comes and goes — the lanterns will guide you.',
+    'Six quests thread the vale: lanterns, beasts, a parcel,',
+    'herbs, fish and the cold Pine Shrine. Follow the golden',
+    'route on the map; red dots are beasts, blue are fishing.',
   ];
-  lines.forEach((line, i) => g.fillText(line, VIEW.w / 2, 222 + i * 32));
+  lines.forEach((line, i) => g.fillText(line, VIEW.w / 2, 182 + i * 31));
   g.textAlign = 'left';
 }
 
@@ -861,11 +1524,12 @@ function drawTitle() {
   g.fillText('EMBERFALL VALE', VIEW.w / 2, 172);
   g.fillStyle = '#f6ecd4';
   g.font = 'italic 25px Georgia, serif';
-  g.fillText('One valley. Five lanterns. A road to the dawn.', VIEW.w / 2, 220);
+  g.fillText('One valley. Six quests. A road to the dawn.', VIEW.w / 2, 220);
   // Feature chips
-  const chips = ['Open world', '3 quests', 'Horse cart', 'Day & night', 'Rain'];
+  const chips = ['Open world', '6 quests', 'Combat', 'Fishing', 'Horse cart', 'Day & night'];
   g.font = '600 16px Georgia, serif';
-  let cx = VIEW.w / 2 - 330;
+  const chipsW = chips.reduce((sum, c) => sum + g.measureText(c).width + 30, 0) + (chips.length - 1) * 14;
+  let cx = VIEW.w / 2 - chipsW / 2;
   for (const chip of chips) {
     const w = g.measureText(chip).width + 30;
     g.fillStyle = 'rgba(20,28,22,0.66)';
@@ -882,52 +1546,102 @@ function drawTitle() {
   g.fillText('Press Enter or click to begin', VIEW.w / 2, 642);
   g.font = '17px Georgia, serif';
   g.fillStyle = 'rgba(246,236,212,0.85)';
-  g.fillText('WASD move · E talk · F ride the cart · N map · H help', VIEW.w / 2, 676);
+  g.fillText('WASD move · Space attack · E talk / fish · F ride the cart · N map · H help', VIEW.w / 2, 676);
   g.textAlign = 'left';
 }
 
 // --- Screenshot staging: deterministic scenes rendered by the game itself ---
 function stageShot(name) {
+  state.time = 42000;
   state.started = name !== 'cover';
+  // A lived-in traveller so every HUD element reads well in frame
+  Object.assign(player, { hp: 82, stamina: 76, coins: 86, xp: 45, level: 3, sword: true });
+  state.potions = 3;
+  state.fish = 2;
+  state.herbsHeld = 2;
+  state.swordLv = 1;
+  lanternState.forEach((l) => { l.lit = true; });
+  ['Ember Castle', 'River Bridge', 'Old Ember Stones'].forEach((n) => state.discovered.add(n));
+  // Seed ambient motes around the camera for every scene
+  const seedAmbient = (cx, cy, kind, n) => {
+    for (let i = 0; i < n; i++) {
+      state.ambient.push({
+        kind, x: cx + ((i * 173) % 900) - 450, y: cy + ((i * 211) % 560) - 280,
+        phase: i * 1.37, born: state.time - 1000, life: 60000,
+      });
+    }
+  };
   if (name === 'cover') {
-    state.dayT = 0.35;
-    state.zoom = 0.9;
+    // Golden dusk over the whole vale: castle, Great Tree, village,
+    // road and river bridge in one frame under the title
+    state.dayT = 0.66;
+    state.zoom = 0.5;
     player.x = 1450; player.y = 1245; player.face = 1;
-    state.cam.x = 1420; state.cam.y = 1080;
-    lanternState.forEach((l) => { l.lit = true; });
+    state.cam.x = 1340; state.cam.y = 830;
+    seedAmbient(1340, 830, 'petal', 22);
   } else if (name === 'village') {
-    state.dayT = 0.42;
-    state.questStage.lanterns = 'active';
-    lanternState.forEach((l, i) => { l.lit = i < 2; });
-    player.x = 1368; player.y = 1236; player.face = 1;
-    state.cam.x = 1450; state.cam.y = 1130;
-    say('Elder Mira', QUESTS[0].intro, 60000);
+    // Lantern-lit plaza at night: bunting, villagers, dialogue, full HUD
+    state.dayT = 0.02;
+    state.zoom = 1.0;
+    state.questStage.lanterns = 'done';
+    state.questStage.herbs = 'active';
+    player.x = 1388; player.y = 1258; player.face = 1;
+    state.cam.x = 1450; state.cam.y = 1140;
+    seedAmbient(1450, 1140, 'firefly', 30);
+    say('Elder Mira', 'The plaza glows again, traveller. Six quests thread this vale — and the road east is yours.', 60000);
   } else if (name === 'route') {
-    state.dayT = 0.55;
+    // Dusk cart ride on the coast road, lighthouse ahead, parcel in hand
+    state.dayT = 0.72;
+    state.zoom = 0.6;
     state.questStage.lanterns = 'done';
     state.questStage.parcel = 'active';
-    lanternState.forEach((l) => { l.lit = true; });
-    state.discovered.add('River Bridge');
-    player.x = 2385; player.y = 1112; player.face = 1;
-    cart.x = player.x - 26; cart.y = player.y + 8; cart.face = 1;
+    player.x = 2480; player.y = 1096; player.face = 1;
+    cart.x = player.x - 26; cart.y = player.y + 8; cart.face = 1; cart.moving = true;
     state.riding = true;
-    state.cam.x = 2470; state.cam.y = 1060;
+    state.cam.x = 2134; state.cam.y = 1030;
+    seedAmbient(2400, 1030, 'petal', 14);
     toast('Quest: A Parcel for the Lighthouse', 60000);
   } else if (name === 'night') {
-    state.dayT = 0.02;
+    // Combat at the Old Stones: beasts closing in mid-swing, damage flying
+    state.dayT = 0.04;
+    state.zoom = 0.95;
     state.questStage.lanterns = 'done';
-    lanternState.forEach((l) => { l.lit = true; });
-    player.x = 1436; player.y = 1208; player.face = -1;
-    state.cam.x = 1450; state.cam.y = 1120;
-    toast('The plaza lanterns burn against the night', 60000);
+    state.questStage.slimes = 'active';
+    state.kills = 3;
+    player.x = 1760; player.y = 2230; player.face = 1; player.hp = 74;
+    state.cam.x = 1760; state.cam.y = 2172;
+    state.swingT = state.time;
+    state.hurtT = state.time;
+    const staged = [
+      { kind: 'slime', dx: 78, dy: 26, hp: 12 },
+      { kind: 'slime', dx: 128, dy: -46, hp: 30 },
+      { kind: 'slime', dx: -96, dy: 56, hp: 21 },
+      { kind: 'wolf', dx: -142, dy: -34, hp: 55 },
+      { kind: 'wolf', dx: 168, dy: 84, hp: 38 },
+    ];
+    staged.forEach((s, i) => {
+      const e = enemies[i] || { phase: i };
+      Object.assign(e, {
+        kind: s.kind, x: player.x + s.dx, y: player.y + s.dy,
+        hp: s.hp, maxHp: s.kind === 'wolf' ? 55 : 30,
+        face: s.dx > 0 ? -1 : 1, moving: true, hitT: state.time,
+      });
+      if (!enemies[i]) enemies.push(e);
+    });
+    floater(player.x + 82, player.y - 30, '18!', '#ffd97a', true);
+    floater(player.x + 132, player.y - 96, '12', '#ffffff');
+    floater(player.x - 4, player.y - 92, '-9', '#ff8a7a', true);
+    state.drops.push({ kind: 'coin', x: player.x + 46, y: player.y + 64, value: 5, born: state.time });
+    state.drops.push({ kind: 'heart', x: player.x - 58, y: player.y + 78, born: state.time });
+    seedAmbient(1760, 2052, 'firefly', 34);
+    toast('Drive off the beasts (3/5)', 60000);
   }
-  state.time = 42000;
 }
 if (shotMode) stageShot(shotMode);
 
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(50, now - last);
+  const dt = Math.max(0, Math.min(50, now - last));
   last = now;
   update(dt);
   drawWorld();

@@ -51,6 +51,8 @@ export const LANDMARKS = [
   { id: 'stones', x: 1760, y: 2080, name: 'Old Ember Stones' },
   { id: 'shrine', x: 1680, y: 430, name: 'Pine Shrine' },
   { id: 'bridge', x: 2315, y: 1115, name: 'River Bridge' },
+  { id: 'greattree', x: 980, y: 560, name: 'The Great Ember Tree' },
+  { id: 'harbor', x: 2830, y: 1260, name: 'Dawn Harbor' },
 ];
 
 export const NPCS = [
@@ -63,6 +65,8 @@ export const NPCS = [
   { id: 'faye', name: 'Faye the Herbalist', x: 1520, y: 1360, home: [1520, 1360], cloak: '#5a8a4a', role: 'quest' },
   { id: 'pip', name: 'Pip', x: 1400, y: 1200, home: [1400, 1200], cloak: '#c45a4a', role: 'flavor',
     line: 'I counted forty-one fireflies by the stones last night. Beat that!' },
+  { id: 'merchant', name: 'Sella the Merchant', x: 1660, y: 1370, home: [1660, 1370], cloak: '#7a5aa0', role: 'shop',
+    line: 'Potions, tonics and trail rations, traveller. Coin talks, and mine listens.' },
 ];
 
 export const LANTERNS = [
@@ -91,6 +95,52 @@ export const QUESTS = [
     intro: 'Ember herbs glow by the Old Stones after the rain. Bring me six, gently picked.',
     objective: 'Gather ember herbs by the Old Stones', reward: { coins: 35, xp: 55 },
   },
+  {
+    id: 'slimes', giver: 'wren', title: 'Slimes in the Fields',
+    intro: 'Slimes are chewing the mill fields and wolves prowl the tree line. Thin them out, blade first.',
+    objective: 'Defeat slimes and wolves (Space to attack)', reward: { coins: 50, xp: 70 },
+  },
+  {
+    id: 'fish', giver: 'tomas', title: 'A Fish for the Inn',
+    intro: 'The inn wants a fresh catch for supper. Any fishing spot will do — lake, river, harbour or falls.',
+    objective: 'Catch a fish at a fishing spot (E)', reward: { coins: 40, xp: 50 },
+  },
+  {
+    id: 'shrine', giver: 'mira', title: 'Offering at the Pine Shrine',
+    intro: 'The Pine Shrine brazier has gone cold. Carry an ember north and wake the old flame.',
+    objective: 'Light the shrine brazier (E)', reward: { coins: 60, xp: 80 },
+  },
+];
+
+// Enemy spawn points: wilds only — clear of the village and off the road centres.
+export const ENEMY_SPAWNS = [
+  // South of the Old Ember Stones
+  { kind: 'slime', x: 1650, y: 2260 },
+  { kind: 'wolf', x: 1880, y: 2240 },
+  { kind: 'slime', x: 1560, y: 2190 },
+  // North forest
+  { kind: 'wolf', x: 1150, y: 480 },
+  { kind: 'slime', x: 1420, y: 570 },
+  { kind: 'wolf', x: 1880, y: 300 },
+  // Windmill fields
+  { kind: 'slime', x: 860, y: 1560 },
+  { kind: 'wolf', x: 1080, y: 1580 },
+  { kind: 'slime', x: 660, y: 1740 },
+  // River east bank
+  { kind: 'slime', x: 2520, y: 900 },
+  { kind: 'wolf', x: 2580, y: 1380 },
+  { kind: 'slime', x: 2500, y: 1680 },
+  // Lake shore
+  { kind: 'slime', x: 920, y: 2210 },
+  { kind: 'wolf', x: 300, y: 2280 },
+];
+
+// Fishing spots: lake shore, bridge riverbank, harbour dock, waterfall pool.
+export const FISHING_SPOTS = [
+  { x: 800, y: 2020, name: 'Lakeside' },
+  { x: 2180, y: 1220, name: 'Bridge Riverbank' },
+  { x: 3000, y: 1260, name: 'Dawn Harbor Dock' },
+  { x: 1980, y: 650, name: 'Waterfall Pool' },
 ];
 
 // Seeded forest: dense in the north and south-west, sparse near roads and town.
