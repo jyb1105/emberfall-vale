@@ -1667,16 +1667,21 @@ function stageShot(name) {
     state.cam.x = 1340; state.cam.y = 830;
     seedAmbient(1340, 830, 'petal', 22);
   } else if (name === 'market') {
-    // Bright midday market: Market Hall, Sella the Merchant, villagers,
-    // shop prompt and the fishing quest in the tracker — the life systems.
+    // Bright midday market, no dialog box: fountain plaza, stalls and
+    // villagers spread out so name labels never overlap — the life systems.
     state.dayT = 0.46;
-    state.zoom = 0.94;
+    state.zoom = 0.9;
     state.questStage.lanterns = 'done';
     state.questStage.fish = 'active';
-    player.x = 1586; player.y = 1368; player.face = 1;
-    state.cam.x = 1510; state.cam.y = 1215;
-    seedAmbient(1510, 1215, 'petal', 18);
-    say('Sella the Merchant', 'Potions, a keener blade, and I buy fresh fish — 15 coins a catch!', 60000);
+    player.x = 1565; player.y = 1385; player.face = 1;
+    state.cam.x = 1480; state.cam.y = 1230;
+    const spread = { faye: [1420, 1345], pip: [1470, 1240] };
+    for (const npc of npcs) {
+      if (spread[npc.id]) { npc.x = spread[npc.id][0]; npc.y = spread[npc.id][1]; }
+    }
+    cart.x = 1330; cart.y = 1405; cart.face = 1;
+    seedAmbient(1480, 1230, 'petal', 18);
+    toast('Market day in Emberfall Village', 60000);
   } else if (name === 'route') {
     // Dusk cart ride on the coast road, lighthouse ahead, parcel in hand
     state.dayT = 0.72;
@@ -1690,22 +1695,24 @@ function stageShot(name) {
     seedAmbient(2400, 1030, 'petal', 14);
     toast('Quest: A Parcel for the Lighthouse', 60000);
   } else if (name === 'night') {
-    // Combat at the Old Stones: beasts closing in mid-swing, damage flying
-    state.dayT = 0.04;
-    state.zoom = 1.22;
+    // Combat at the Old Stones, camera in close on open ground west of the
+    // river: six beasts closing in mid-swing, damage flying, no tree cover.
+    state.dayT = 0.05;
+    state.zoom = 1.38;
     state.questStage.lanterns = 'done';
     state.questStage.slimes = 'active';
-    state.kills = 3;
-    player.x = 1852; player.y = 2176; player.face = 1; player.hp = 74;
-    state.cam.x = 1846; state.cam.y = 2096;
+    state.kills = 4;
+    player.x = 1780; player.y = 2200; player.face = 1; player.hp = 74;
+    state.cam.x = 1740; state.cam.y = 2110;
     state.swingT = state.time;
     state.hurtT = state.time;
     const staged = [
-      { kind: 'slime', dx: 78, dy: 26, hp: 12 },
-      { kind: 'slime', dx: 128, dy: -46, hp: 30 },
-      { kind: 'slime', dx: -96, dy: 56, hp: 21 },
-      { kind: 'wolf', dx: -142, dy: -34, hp: 55 },
-      { kind: 'wolf', dx: 168, dy: 84, hp: 38 },
+      { kind: 'slime', dx: 72, dy: 30, hp: 12 },
+      { kind: 'slime', dx: 126, dy: -52, hp: 30 },
+      { kind: 'slime', dx: -24, dy: 108, hp: 21 },
+      { kind: 'wolf', dx: -168, dy: 96, hp: 55 },
+      { kind: 'wolf', dx: 156, dy: 82, hp: 38 },
+      { kind: 'slime', dx: 44, dy: -112, hp: 26 },
     ];
     staged.forEach((s, i) => {
       const e = enemies[i] || { phase: i };
@@ -1721,8 +1728,8 @@ function stageShot(name) {
     floater(player.x - 4, player.y - 92, '-9', '#ff8a7a', true);
     state.drops.push({ kind: 'coin', x: player.x + 46, y: player.y + 64, value: 5, born: state.time });
     state.drops.push({ kind: 'heart', x: player.x - 58, y: player.y + 78, born: state.time });
-    seedAmbient(1846, 2020, 'firefly', 34);
-    toast('Drive off the beasts (3/5)', 60000);
+    seedAmbient(1740, 2050, 'firefly', 34);
+    toast('Drive off the beasts (4/5)', 60000);
   }
 }
 if (shotMode) stageShot(shotMode);
